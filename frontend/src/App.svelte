@@ -2162,7 +2162,7 @@
     }
   }
 
-  async function handleLoadIvSurface(options: Parameters<typeof loadIvSurface>[0]) {
+  async function handleLoadIvSurface(options: NonNullable<Parameters<typeof loadIvSurface>[0]>) {
     if (typeof options !== "string") {
       ivRequestedSymbol = options.symbol.trim().toUpperCase();
     } else {
@@ -2197,7 +2197,7 @@
       {
         label: "Strategy Lab",
         message: `${handoff.selected_entity.label} queued for Strategy Lab.`,
-        tone: "action"
+        tone: "action" as const
       },
       ...consoleEntries
     ].slice(0, 12);
@@ -3455,7 +3455,7 @@
             selectedEquitySymbol={$sharedEquitySelection?.symbol ?? null}
             onLoadOverview={loadResearchOverview}
             onRun={runResearchFromView}
-            onSelectEquity={(symbol, label) => selectSharedEquity(symbol, label, $activeTab)}
+            onSelectEquity={(symbol: string, label?: string | null) => selectSharedEquity(symbol, label, $activeTab)}
             onCompare={compareResearch}
             onLoadSaved={loadSavedResearch}
             onSaveResearch={saveResearchItem}

@@ -3,7 +3,7 @@
   import { onMount } from "svelte";
   import CryptoTreemapBoard from "../components/CryptoTreemapBoard.svelte";
   import HeroPriceChart from "../components/HeroPriceChart.svelte";
-  import TimeSeriesChart, { type ChartSeries } from "../components/TimeSeriesChart.svelte";
+  import TimeSeriesChart, { type ChartPoint, type ChartSeries } from "../components/TimeSeriesChart.svelte";
   import { parseApiTimestampToUtcSeconds } from "../lib/chart-data";
   import type {
     CryptoComparison,
@@ -266,18 +266,19 @@
     { label: "Strongest Narrative", value: strongestNarrative?.label ?? "N/A", body: strongestNarrative ? `${pct(strongestNarrative.market_cap_change_pct_24h)} | ${compactMoney(strongestNarrative.volume_24h)} volume` : "N/A" }
   ] satisfies FocusRow[];
   $: narrativeOptions = Array.from(new Set([...defaultNarrativeOptions, ...(workspace?.narratives ?? []).map((basket) => basket.label)]));
-  $: tokenChartSeries = history?.points?.length ? [{ id: "price", label: detail ? `${detail.symbol.toUpperCase()} price` : "Price", color: "var(--chart-primary)", type: "area", data: history.points.map((point) => ({ time: parseApiTimestampToUtcSeconds(point.timestamp), value: point.price })).filter((point): point is { time: number; value: number } => point.time != null) }] : [];
+  $: tokenChartSeries = history?.points?.length ? [{ id: "price", label: detail ? `${detail.symbol.toUpperCase()} price` : "Price", color: "var(--chart-primary)", type: "area", data: history.points.map((point) => ({ time: parseApiTimestampToUtcSeconds(point.timestamp), value: point.price })).filter((point): point is ChartPoint => point.time != null) }] satisfies ChartSeries[] : [];
   $: tokenHeroPricePoints = (history?.points ?? [])
-    .map((point) => ({
-      time: parseApiTimestampToUtcSeconds(point.timestamp),
-      close: point.price,
-      volume: point.total_volume ?? undefined
-    }))
-    .filter((point): point is HeroPricePoint => point.time != null && Number.isFinite(point.close));
+    .map((point): HeroPricePoint | null => {
+      const time = parseApiTimestampToUtcSeconds(point.timestamp);
+      return time != null && Number.isFinite(point.price)
+        ? { time, close: point.price, volume: point.total_volume ?? undefined }
+        : null;
+    })
+    .filter((point): point is HeroPricePoint => point !== null);
   $: syntheticChartSeries = syntheticPortfolio ? [
-    { id: "basket", label: "Synthetic basket", color: "var(--chart-primary)", type: "area", data: syntheticPortfolio.portfolio_points.map((point) => ({ time: parseApiTimestampToUtcSeconds(point.timestamp), value: point.value })).filter((point): point is { time: number; value: number } => point.time != null) },
-    { id: "benchmark", label: syntheticPortfolio.benchmark_label, color: "var(--chart-secondary)", type: "line", data: syntheticPortfolio.benchmark_points.map((point) => ({ time: parseApiTimestampToUtcSeconds(point.timestamp), value: point.value })).filter((point): point is { time: number; value: number } => point.time != null) }
-  ] : [];
+    { id: "basket", label: "Synthetic basket", color: "var(--chart-primary)", type: "area", data: syntheticPortfolio.portfolio_points.map((point) => ({ time: parseApiTimestampToUtcSeconds(point.timestamp), value: point.value })).filter((point): point is ChartPoint => point.time != null) },
+    { id: "benchmark", label: syntheticPortfolio.benchmark_label, color: "var(--chart-secondary)", type: "line", data: syntheticPortfolio.benchmark_points.map((point) => ({ time: parseApiTimestampToUtcSeconds(point.timestamp), value: point.value })).filter((point): point is ChartPoint => point.time != null) }
+  ] satisfies ChartSeries[] : [];
   $: activeHeroSeries = heroCanvas === "basket" && syntheticChartSeries.length ? syntheticChartSeries : tokenChartSeries;
   $: if (heroCanvas === "basket" && syntheticPortfolio?.lookback_days && syntheticPortfolio.lookback_days !== heroLookbackDays) {
     heroLookbackDays = syntheticPortfolio.lookback_days;

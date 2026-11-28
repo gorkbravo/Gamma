@@ -44,9 +44,9 @@
       onConfirmMutation={confirmCopilotMutation} onRejectMutation={rejectCopilotMutation}
       onOpenWorkspace={() => { shelf = false; return { status: "already_promoted" }; }} />
   {:else}
-    <CopilotView {surface} synthesisSurface={surface} activeSession={$activeCopilotSession}
-      thread={$copilotThreads.synthesis} loading={$loading.copilot} activeRun={$copilotActiveRun}
-      runningSessionIds={$copilotRunningSessionIds} onCancelRun={cancelCopilotRun}
+    <CopilotView synthesisSurface={surface} activeSession={$activeCopilotSession}
+      loading={$loading.copilot} activeRun={$copilotActiveRun}
+      runningSessionIds={$copilotRunningSessionIds} onCancelRun={cancelCopilotRun} onGenerate={() => {}}
       onConfirmMutation={confirmCopilotMutation} onRejectMutation={rejectCopilotMutation} onRetryTurn={retryCopilotTurn} />
   {/if}
 </div>

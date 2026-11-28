@@ -1,11 +1,14 @@
-<script lang="ts">
-  import { onDestroy, onMount, tick } from "svelte";
-
+<script module lang="ts">
+  // Tipo público: se declara en el script de módulo para poder importarlo desde otros ficheros.
   export interface CompactContextMenuItem {
     id: string;
     label: string;
     disabled?: boolean;
   }
+</script>
+
+<script lang="ts">
+  import { onDestroy, onMount, tick } from "svelte";
 
   export let open = false;
   export let x = 0;

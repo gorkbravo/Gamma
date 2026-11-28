@@ -1,17 +1,11 @@
 <script lang="ts">
   import type { TabId } from "../lib/api/types";
   import type { WorkspaceMode, WorkspaceTabOrderState } from "../lib/api/types";
+  import type { SharedEquitySelection } from "../lib/stores/app";
   import { DEFAULT_WORKSPACE_TAB_ORDER, resolveNavigationPath, type NavigationRouteMatch } from "../lib/navigation";
   import type { TabBarItem } from "./TabBar.svelte";
   import SearchDropdown from "./SearchDropdown.svelte";
   import ViewErrorBoundary from "./ViewErrorBoundary.svelte";
-
-  type SharedEquitySelection = {
-    symbol: string;
-    label: string | null;
-    sourceTab: TabId | null;
-    updatedAt: string;
-  };
 
   type SelectedPortfolio = {
     variant: "live" | "research";

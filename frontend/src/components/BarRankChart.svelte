@@ -1,11 +1,14 @@
-<script lang="ts">
+<script module lang="ts">
+  // Tipo público: se declara en el script de módulo para poder importarlo desde otros ficheros.
   export interface RankBarItem {
     label: string;
     value: number;
     tone?: "positive" | "negative" | "neutral";
     meta?: string;
   }
+</script>
 
+<script lang="ts">
 export let items: RankBarItem[] = [];
 export let emptyMessage = "No ranked data";
 export let formatValue: (value: number) => string = (value) => value.toFixed(2);

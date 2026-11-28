@@ -6,6 +6,7 @@
   import MacroTradePartners from "../components/MacroTradePartners.svelte";
   import MacroCountryCompare from "../components/MacroCountryCompare.svelte";
   import type { ChartSeries } from "../components/TimeSeriesChart.svelte";
+  import { chartTimeFromTimestamp } from "../lib/chart-data";
   import type {
     MacroContextState,
     MacroDivergenceListResponse,
@@ -154,11 +155,13 @@
         requested.add(localKey);
         requests.push(onLoadSeries(seriesId));
       }
-      const comparisonSeriesId = $macroContext.comparisonRegion && $macroContext.region !== "Global" ? chartComparisonPairs[seriesId] : null;
-      const comparisonKey = comparisonSeriesId && $macroContext.comparisonRegion ? historyKey(comparisonSeriesId, $macroContext.timeframe, $macroContext.comparisonRegion) : null;
-      if (comparisonSeriesId && comparisonKey && !histories[comparisonKey] && !requested.has(comparisonKey)) {
+      // Copia local para que TypeScript conserve el estrechamiento (no nulo) hasta la llamada.
+      const comparisonRegion = $macroContext.comparisonRegion;
+      const comparisonSeriesId = comparisonRegion && $macroContext.region !== "Global" ? chartComparisonPairs[seriesId] : null;
+      const comparisonKey = comparisonSeriesId && comparisonRegion ? historyKey(comparisonSeriesId, $macroContext.timeframe, comparisonRegion) : null;
+      if (comparisonRegion && comparisonSeriesId && comparisonKey && !histories[comparisonKey] && !requested.has(comparisonKey)) {
         requested.add(comparisonKey);
-        requests.push(onLoadSeries(comparisonSeriesId, { region: $macroContext.comparisonRegion }));
+        requests.push(onLoadSeries(comparisonSeriesId, { region: comparisonRegion }));
       }
     }
     if (requests.length) await Promise.all(requests);
@@ -176,7 +179,7 @@
     return [{
       id: `${region}:${seriesId}`, label: `${history.title}${options?.labelSuffix ?? ""}`,
       color, type: "line", lineStyle: options?.lineStyle,
-      data: history.points.map((point) => ({ time: Math.floor(new Date(point.timestamp).getTime() / 1000), value: point.value }))
+      data: history.points.map((point) => ({ time: chartTimeFromTimestamp(point.timestamp), value: point.value }))
     }];
   }
 
@@ -199,8 +202,10 @@
   /* ── FX helpers ── */
   function fxLastPrice(series: ChartSeries[]): string | null {
     const pts = series[0]?.data;
-    if (!pts?.length) return null;
-    const last = pts[pts.length - 1].value;
+    const lastPoint = pts?.at(-1);
+    // Las series FX son de línea; un punto de velas no tiene `value` y no da precio.
+    if (!lastPoint || !("value" in lastPoint)) return null;
+    const last = lastPoint.value;
     return last.toFixed(last >= 100 ? 2 : 4);
   }
 

@@ -1,23 +1,7 @@
-<script lang="ts">
-  import { onMount } from "svelte";
-  import { colorWithAlpha, resolveChartColor } from "../lib/chart-colors";
-  import { normalizeChartData, percentAxisFormat, splitAtGaps } from "../lib/chart-data";
-  import { resolvedTheme } from "../lib/stores/appearance";
-  import {
-    AreaSeries,
-    CandlestickSeries,
-    ColorType,
-    createChart,
-    createSeriesMarkers,
-    CrosshairMode,
-    HistogramSeries,
-    LineSeries,
-    LineStyle,
-    type IChartApi,
-    type ISeriesApi,
-    type UTCTimestamp,
-    type WhitespaceData
-  } from "lightweight-charts";
+<script module lang="ts">
+  // Los tipos públicos viven en el script de módulo para que otros componentes los importen
+  // con `import { type ChartSeries } from "./TimeSeriesChart.svelte"`.
+  import type { UTCTimestamp } from "lightweight-charts";
 
   export interface ChartPoint {
     time: UTCTimestamp;
@@ -62,6 +46,27 @@
     markers?: ChartMarker[];
     data: AnyChartPoint[];
   }
+</script>
+
+<script lang="ts">
+  import { onMount } from "svelte";
+  import { colorWithAlpha, resolveChartColor } from "../lib/chart-colors";
+  import { normalizeChartData, percentAxisFormat, splitAtGaps } from "../lib/chart-data";
+  import { resolvedTheme } from "../lib/stores/appearance";
+  import {
+    AreaSeries,
+    CandlestickSeries,
+    ColorType,
+    createChart,
+    createSeriesMarkers,
+    CrosshairMode,
+    HistogramSeries,
+    LineSeries,
+    LineStyle,
+    type IChartApi,
+    type ISeriesApi,
+    type WhitespaceData
+  } from "lightweight-charts";
 
   export let series: ChartSeries[] = [];
   export let height = 320;

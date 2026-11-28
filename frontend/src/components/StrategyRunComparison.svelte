@@ -3,6 +3,7 @@
   import { postJson } from "../lib/api/client";
   import { savedStrategyExperiment } from "../lib/strategy-experiments";
   import TimeSeriesChart, { type ChartSeries } from "./TimeSeriesChart.svelte";
+  import { chartTimeFromTimestamp } from "../lib/chart-data";
   export let items: SavedResearchItem[] = [];
   export let current: StrategyLabCompositionResult | null = null;
   let baselineId = "", comparisonId = "current";
@@ -32,8 +33,8 @@
   const weights = (run: StrategyLabCompositionResult | null) => run?.portfolio_inputs?.legs.map((leg) => `${leg.label}: ${leg.weight >= 0 ? "+" : ""}${leg.weight}`).join(" · ") ?? "N/A";
   const benchmarkHistory = (run: StrategyLabCompositionResult) => JSON.stringify(run.benchmark_points.map((point) => [point.timestamp, point.value]));
   $: series = result ? [
-    { id: "baseline", label: "Baseline", color: "var(--chart-primary)", data: result.left.normalized_nav_points.map((p) => ({ time: Math.floor(new Date(p.timestamp).getTime() / 1000), value: p.value })) },
-    { id: "comparison", label: "Comparison", color: "var(--chart-secondary)", data: result.right.normalized_nav_points.map((p) => ({ time: Math.floor(new Date(p.timestamp).getTime() / 1000), value: p.value })) }
+    { id: "baseline", label: "Baseline", color: "var(--chart-primary)", data: result.left.normalized_nav_points.map((p) => ({ time: chartTimeFromTimestamp(p.timestamp), value: p.value })) },
+    { id: "comparison", label: "Comparison", color: "var(--chart-secondary)", data: result.right.normalized_nav_points.map((p) => ({ time: chartTimeFromTimestamp(p.timestamp), value: p.value })) }
   ] satisfies ChartSeries[] : [];
 </script>
 

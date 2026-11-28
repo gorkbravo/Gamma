@@ -3,7 +3,8 @@
   import DistributionChart, { type DistributionMarker } from "../components/DistributionChart.svelte";
   import FanChart from "../components/FanChart.svelte";
   import CopilotRiskWorkingAnalysis from "../components/CopilotRiskWorkingAnalysis.svelte";
-  import TimeSeriesChart, { type ChartSeries } from "../components/TimeSeriesChart.svelte";
+  import TimeSeriesChart, { type ChartPoint, type ChartSeries } from "../components/TimeSeriesChart.svelte";
+  import { chartTimeFromTimestamp } from "../lib/chart-data";
   import {
     buildRiskWorkspaceModel,
     describeAnalysisWindow,
@@ -346,7 +347,7 @@
       lineStyle,
       data: points.map((point) => {
         cumulative *= 1 + point.value;
-        return { time: Math.floor(new Date(point.timestamp).getTime() / 1000), value: cumulative };
+        return { time: chartTimeFromTimestamp(point.timestamp), value: cumulative };
       }),
     };
   }
@@ -364,7 +365,7 @@
       data: points.map((point) => {
         cumulative *= 1 + point.value;
         peak = Math.max(peak, cumulative);
-        return { time: Math.floor(new Date(point.timestamp).getTime() / 1000), value: cumulative / peak - 1 };
+        return { time: chartTimeFromTimestamp(point.timestamp), value: cumulative / peak - 1 };
       })
     }];
   }
@@ -376,9 +377,9 @@
         const slice = points.slice(index + 1 - window, index + 1).map((item) => item.value);
         const mean = slice.reduce((sum, value) => sum + value, 0) / slice.length;
         const variance = slice.reduce((sum, value) => sum + (value - mean) ** 2, 0) / Math.max(slice.length - 1, 1);
-        return { time: Math.floor(new Date(point.timestamp).getTime() / 1000), value: Math.sqrt(variance) * Math.sqrt(252) };
+        return { time: chartTimeFromTimestamp(point.timestamp), value: Math.sqrt(variance) * Math.sqrt(252) };
       })
-      .filter((point): point is { time: number; value: number } => point !== null);
+      .filter((point): point is ChartPoint => point !== null);
   }
 
   function rollingBeta(points: TimeSeriesPoint[], benchmark: TimeSeriesPoint[], window: number) {
@@ -394,9 +395,9 @@
         const bm = slice.reduce((sum, item) => sum + item.benchmark, 0) / slice.length;
         const cov = slice.reduce((sum, item) => sum + (item.perf - pm) * (item.benchmark - bm), 0) / Math.max(slice.length - 1, 1);
         const variance = slice.reduce((sum, item) => sum + (item.benchmark - bm) ** 2, 0) / Math.max(slice.length - 1, 1);
-        return variance > 0 ? { time: Math.floor(new Date(point.ts).getTime() / 1000), value: cov / variance } : null;
+        return variance > 0 ? { time: chartTimeFromTimestamp(point.ts), value: cov / variance } : null;
       })
-      .filter((point): point is { time: number; value: number } => point !== null);
+      .filter((point): point is ChartPoint => point !== null);
   }
 
   function riskBaseValue() {

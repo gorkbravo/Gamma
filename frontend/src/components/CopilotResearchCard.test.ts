@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
 import CopilotResearchCard from "./CopilotResearchCard.svelte";
+import type { CopilotResearchCardResult } from "../lib/api/types";
 
 describe("CopilotResearchCard", () => {
   it("renders a multi-turn research thread with the latest follow-up visible", () => {
@@ -55,7 +56,6 @@ describe("CopilotResearchCard", () => {
       props: {
         open: true,
         available: true,
-        mode: "synthesis",
         contextLabel: "Synthesis | Portfolio + Macro",
         domainLabel: "Cross-Context Synthesis",
         guidance: "Grounded only in the selected Gamma contexts.",
@@ -103,7 +103,6 @@ describe("CopilotResearchCard", () => {
         },
         onGenerate: vi.fn(),
         onClose: vi.fn(),
-        onSetMode: vi.fn(),
         onToggleScope: vi.fn()
       }
     });
@@ -295,7 +294,7 @@ function makeResult(
   responseId: string,
   title: string,
   domain: "macro" | "synthesis" = "macro"
-) {
+): CopilotResearchCardResult {
   return {
     domain,
     current_tab: domain,
@@ -340,6 +339,7 @@ function makeResult(
         source_ids: ["macro.fixture"]
       }
     ],
+    operator_events: [],
     warnings: []
   };
 }

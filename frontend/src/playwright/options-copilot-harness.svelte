@@ -1,9 +1,9 @@
 <script lang="ts">
   import IvView from "../views/IvView.svelte";
   import CopilotView from "../views/CopilotView.svelte";
-  import type { CopilotWorkingAnalysis, IvSurface, IvOptionPair } from "../lib/api/types";
+  import type { CopilotDomain, CopilotWorkingAnalysis, IvSurface, IvOptionPair } from "../lib/api/types";
   import type { OptionsMode } from "../lib/view-models/iv";
-  import { activeCopilotSession, copilotThreads, executeCopilotOperatorPlan, ivSurface,
+  import { activeCopilotSession, executeCopilotOperatorPlan, ivSurface,
     loadActiveCopilotSession, retryCopilotTurn, streamCopilotResearchCard } from "../lib/stores/app";
 
   localStorage.setItem("gamma.copilot.session", "options-continuity");
@@ -29,22 +29,25 @@
   }
   let result = makeSurface("GOOGL");
   ivSurface.set(result);
-  const workingAnalysis = new URLSearchParams(location.search).has("temporary") ? {
+  const workingAnalysis: CopilotWorkingAnalysis | null = new URLSearchParams(location.search).has("temporary") ? {
     analysis_id: "temporary-option-set", session_id: "options-continuity", run_id: null,
+    tool_id: "draft_options_strategy", domain: "iv", title: "GOOGL long put",
     status: "active", state_scope: "session_ephemeral", analysis_type: "options_strategy_draft",
     owning_tab: "iv", owning_mode: "strategies", entity: { symbol: "GOOGL" }, inputs: {},
     outputs: { contracts: 1, legs: [{ side: "long", option_type: "put", expiry: "20261120", strike: 340, premium: 13, quantity: 1 }] },
     materialization: { durable: false, payload_contract: "copilot.options-strategy-working-analysis.v1" },
-    source_ids: [], warnings: [], source_provider: "mock", created_at: "2026-10-04T12:00:00Z",
-    expires_at: "2026-10-11T12:00:00Z",
-  } as CopilotWorkingAnalysis : null;
+    source_ids: [], warnings: [], context_fingerprint: null, source_provider: "mock", origin: "playwright.options",
+    transformation_note: null, contract_version: "copilot.working-analysis.v1", read_only_safety: {},
+    created_at: "2026-10-04T12:00:00Z", updated_at: "2026-10-04T12:00:00Z",
+    expires_at: "2026-10-11T12:00:00Z", materialized_at: null, discarded_at: null,
+  } : null;
   function changeSymbol() { result = makeSurface("AAPL"); ivSurface.set(result); }
   function updateBackgroundSurface() { ivSurface.set(makeSurface("AAPL")); }
-  async function generate(domain: "iv", prompt = "") {
+  async function generate(domain: CopilotDomain, prompt = "") {
     await streamCopilotResearchCard(domain, prompt, { workspaceMode: "research" });
     await loadActiveCopilotSession();
   }
-  async function runOperator(domain: "iv", prompt = "") {
+  async function runOperator(domain: CopilotDomain, prompt = "") {
     await executeCopilotOperatorPlan(domain, prompt, { workspaceMode: "research" });
   }
 </script>
@@ -54,8 +57,8 @@
 <button type="button" on:click={updateBackgroundSurface}>Background surface update</button>
 {#if mounted}
   <IvView bind:mode {result} {workingAnalysis} requestedSymbol={result.symbol} onLoad={() => {}} onStopSession={() => {}}
-    onSendToCopilot={() => (mounted = false)} />
+    onSendToCopilot={() => { mounted = false; }} />
 {:else}
-  <CopilotView surface={surfaceContext} synthesisSurface={surfaceContext} activeSession={$activeCopilotSession}
-    thread={$copilotThreads.iv} onGenerate={generate} onRunOperator={runOperator} onRetryTurn={retryCopilotTurn} />
+  <CopilotView synthesisSurface={surfaceContext} activeSession={$activeCopilotSession}
+    onGenerate={generate} onRunOperator={runOperator} onRetryTurn={retryCopilotTurn} />
 {/if}

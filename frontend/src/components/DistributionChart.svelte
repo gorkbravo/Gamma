@@ -1,10 +1,16 @@
-<script lang="ts">
+<script module lang="ts">
+  // Tipo público: se declara en el script de módulo para poder importarlo desde otros ficheros.
   export interface DistributionMarker {
     label: string;
     value: number | null | undefined;
     color: string;
   }
 
+  /** Marcador que se puede dibujar: su valor ya es un número finito. */
+  type PlottedMarker = DistributionMarker & { value: number };
+</script>
+
+<script lang="ts">
   export let values: number[] = [];
   export let markers: DistributionMarker[] = [];
   export let height = 220;
@@ -22,9 +28,9 @@
   let maxCount = 0;
   let domainMin = -1;
   let domainMax = 1;
-  let visibleMarkers: Array<Required<DistributionMarker>> = [];
+  let visibleMarkers: Array<PlottedMarker> = [];
   let hoveredBin: { x0: number; x1: number; count: number } | null = null;
-  let hoveredMarker: Required<DistributionMarker> | null = null;
+  let hoveredMarker: PlottedMarker | null = null;
 
   $: {
     const clean = values.filter((value) => Number.isFinite(value));
@@ -53,7 +59,7 @@
       }
       maxCount = Math.max(...bins.map((bin) => bin.count), 1);
       visibleMarkers = markers
-        .filter((marker): marker is Required<DistributionMarker> => Number.isFinite(marker.value ?? NaN))
+        .filter((marker): marker is PlottedMarker => Number.isFinite(marker.value ?? NaN))
         .map((marker) => ({ ...marker, value: Number(marker.value) }));
     }
   }

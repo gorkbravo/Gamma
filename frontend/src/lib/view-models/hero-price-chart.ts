@@ -1,3 +1,6 @@
+import type { UTCTimestamp } from "lightweight-charts";
+import { asChartTime } from "../chart-data";
+
 export type HeroPriceStyle = "line" | "candlestick";
 export type MovingAverageWindow = 20 | 50 | 200;
 
@@ -33,13 +36,14 @@ export interface HeroPriceChartAvailability {
   hasVolume: boolean;
 }
 
+// Puntos ya listos para TimeSeriesChart: el tiempo lleva la marca nominal de lightweight-charts.
 export interface HeroChartPoint {
-  time: number;
+  time: UTCTimestamp;
   value: number;
 }
 
 export interface HeroCandlestickPoint {
-  time: number;
+  time: UTCTimestamp;
   open: number;
   high: number;
   low: number;
@@ -141,7 +145,7 @@ export function computeSimpleMovingAverage(points: Array<Partial<HeroPricePoint>
     }
     if (index >= window - 1) {
       averages.push({
-        time: point.time,
+        time: asChartTime(point.time),
         value: sum / window
       });
     }
@@ -165,7 +169,7 @@ export function buildHeroPriceChartSeries(
           color: "var(--accent)",
           type: "candlestick",
           data: normalized.map((point) => ({
-            time: point.time,
+            time: asChartTime(point.time),
             open: point.open!,
             high: point.high!,
             low: point.low!,
@@ -177,7 +181,7 @@ export function buildHeroPriceChartSeries(
           label: "Price",
           color: "var(--accent)",
           type: "line",
-          data: normalized.map((point) => ({ time: point.time, value: point.close }))
+          data: normalized.map((point) => ({ time: asChartTime(point.time), value: point.close }))
         }
   ];
 
@@ -201,7 +205,7 @@ export function buildHeroPriceChartSeries(
       priceScaleId: "volume",
       data: normalized
         .filter((point) => isFiniteNumber(point.volume))
-        .map((point) => ({ time: point.time, value: point.volume! }))
+        .map((point) => ({ time: asChartTime(point.time), value: point.volume! }))
     });
   }
 

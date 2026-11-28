@@ -16,6 +16,21 @@ export function parseApiTimestampToUtcSeconds(timestamp: string): UTCTimestamp |
   return Math.floor(milliseconds / 1000) as UTCTimestamp;
 }
 
+/** Segundos Unix UTC con el tipo nominal que exige lightweight-charts; el valor no cambia. */
+export function asChartTime(seconds: number): UTCTimestamp {
+  // `UTCTimestamp` es un `number` con marca nominal: la única forma de obtenerlo es esta conversión.
+  return seconds as UTCTimestamp;
+}
+
+/**
+ * Segundos UTC del `timestamp` de un punto de serie, listos para lightweight-charts. Reproduce el
+ * cálculo que hacían las vistas, `Math.floor(new Date(timestamp).getTime() / 1000)`, sin cambiarlo:
+ * un ISO sin zona se sigue leyendo como hora local y un texto ilegible da NaN.
+ */
+export function chartTimeFromTimestamp(timestamp: string): UTCTimestamp {
+  return asChartTime(Math.floor(new Date(timestamp).getTime() / 1000));
+}
+
 export function normalizeChartData(points: readonly TimeValuePoint[]): TimeValuePoint[] {
   const sorted = [...points]
     .filter((point) => Number.isFinite(point.time) && Number.isFinite(point.value))

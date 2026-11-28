@@ -991,12 +991,16 @@ Frontend and desktop checks:
 
 ```powershell
 cd frontend
+npm run check
+npm run typecheck
 npm run test
 npm run build
 npm run desktop:check
 npm run backend:smoke
 npm run desktop:smoke
 ```
+
+`npm run check` runs `svelte-check --threshold error` over the `.svelte` and `.ts` files, tests and Playwright harnesses included, and must report 0 errors. `npm run typecheck` (`tsc --noEmit`) does not read `.svelte` files, so it cannot replace it. Types that other files import from a component go in its module script (`<script module lang="ts">`), not in the instance script.
 
 The supported desktop compile validation path remains:
 

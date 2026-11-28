@@ -6,7 +6,7 @@
   import { buildReopenEnvelope, captureMetric, pinSourceFromBadge } from "../lib/ideas";
   import { toProvenanceBadge } from "../lib/provenance";
   import type { IdeaPinDraft } from "../lib/api/types";
-  import TimeSeriesChart, { type ChartSeries } from "../components/TimeSeriesChart.svelte";
+  import TimeSeriesChart, { type ChartPoint, type ChartSeries } from "../components/TimeSeriesChart.svelte";
   import { parseApiTimestampToUtcSeconds } from "../lib/chart-data";
   import { apiInstantDate } from "../lib/time";
   import { flashOnChange } from "../lib/flash";
@@ -589,7 +589,7 @@
             time: parseApiTimestampToUtcSeconds(point.timestamp),
             value: point.probability
           }))
-          .filter((point): point is { time: number; value: number } => point.time != null)
+          .filter((point): point is ChartPoint => point.time != null)
       });
     }
     if (multiOutcome && showOutcomeOverlay) {
@@ -607,7 +607,7 @@
               time: parseApiTimestampToUtcSeconds(point.timestamp),
               value: point.probability
             }))
-            .filter((point): point is { time: number; value: number } => point.time != null)
+            .filter((point): point is ChartPoint => point.time != null)
         });
       });
     }
@@ -817,7 +817,7 @@
         time: parseApiTimestampToUtcSeconds(point.timestamp),
         value: point.probability
       }))
-      .filter((point): point is { time: number; value: number } => point.time != null)
+      .filter((point): point is ChartPoint => point.time != null)
   }));
 
   $: rankedPairs = sortPairsByDislocation(activeComparison?.pairs ?? []);
@@ -836,7 +836,7 @@
             time: parseApiTimestampToUtcSeconds(point.timestamp),
             value: point.spread
           }))
-          .filter((point): point is { time: number; value: number } => point.time != null)
+          .filter((point): point is ChartPoint => point.time != null)
       }
     ];
   })();

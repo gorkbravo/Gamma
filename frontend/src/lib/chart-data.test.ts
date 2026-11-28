@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { UTCTimestamp } from "lightweight-charts";
 import {
+  asChartTime,
+  chartTimeFromTimestamp,
   formatPercentAxisValue,
   normalizeChartData,
   percentAxisFormat,
@@ -15,6 +17,26 @@ describe("parseApiTimestampToUtcSeconds", () => {
     expect(parseApiTimestampToUtcSeconds("2026-03-29T02:00:35")).toBe(
       parseApiTimestampToUtcSeconds("2026-03-29T02:00:35Z"),
     );
+  });
+});
+
+describe("chartTimeFromTimestamp", () => {
+  // Debe reproducir exactamente el cálculo que hacían las vistas antes de usar el helper.
+  const legacy = (timestamp: string) => Math.floor(new Date(timestamp).getTime() / 1000);
+
+  it("matches the views' previous conversion for dates, zoned and naive instants", () => {
+    for (const timestamp of ["2026-03-02", "2026-03-02T15:30:45Z", "2026-03-02T15:30:45.900+02:00", "2026-03-02T00:00:00"]) {
+      expect(chartTimeFromTimestamp(timestamp)).toBe(legacy(timestamp));
+    }
+    expect(chartTimeFromTimestamp("2026-03-02T15:30:45.900Z")).toBe(1772465445);
+  });
+
+  it("keeps an unreadable timestamp as NaN so callers can still filter it out", () => {
+    expect(Number.isNaN(chartTimeFromTimestamp("not a date"))).toBe(true);
+  });
+
+  it("brands seconds without changing them", () => {
+    expect(asChartTime(1772465445)).toBe(1772465445);
   });
 });
 
