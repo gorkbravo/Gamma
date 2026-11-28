@@ -10,6 +10,7 @@ import {
   initialStepIndex,
   isSecIdentityMissingError,
   lostCapabilities,
+  keysPendingRestart,
   restartNeeded,
   setupSteps,
   validateSecIdentity
@@ -176,5 +177,14 @@ describe("setup wizard view model", () => {
   it("labels coverage sources in product language", () => {
     expect(coverageSourceLabel("broker")).toBe("IBKR");
     expect(coverageSourceLabel("unavailable")).toBe("Unavailable");
+  });
+
+  it("knows when saved keys still wait for a restart (Workstream 11)", () => {
+    const base = setupReportFixture();
+    expect(keysPendingRestart(base)).toBe(false);
+    expect(keysPendingRestart(setupReportFixture({ copilot: { ...base.copilot, pending_restart: true } }))).toBe(true);
+    expect(
+      keysPendingRestart(setupReportFixture({ providers: [{ ...base.providers[0], pending_restart: true }] }))
+    ).toBe(true);
   });
 });

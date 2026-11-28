@@ -4,6 +4,7 @@
   import GettingStartedDialog, { type GuideSection } from "./components/GettingStartedDialog.svelte";
   import LandingPage from "./components/LandingPage.svelte";
   import ReportProblemDialog from "./components/ReportProblemDialog.svelte";
+  import BackendRestartOverlay from "./components/BackendRestartOverlay.svelte";
   import SetupWizard from "./components/SetupWizard.svelte";
   import Shell from "./components/Shell.svelte";
   import ViewErrorBoundary from "./components/ViewErrorBoundary.svelte";
@@ -3772,6 +3773,9 @@
 {#if reportOpen}
   <ReportProblemDialog client={reportClient} onClose={() => (reportOpen = false)} />
 {/if}
+
+<!-- Workstream 11: progreso y fallo de «Restart now»; por encima de Setup mientras el backend está parado. -->
+<BackendRestartOverlay />
 
 <style>
   .workspace-shell {

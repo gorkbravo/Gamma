@@ -11,6 +11,7 @@
     draftChanges,
     initialDraft,
     initialStepIndex,
+    keysPendingRestart,
     lockedNote,
     lostCapabilities,
     restartNeeded,
@@ -25,6 +26,8 @@
     type SetupStepId
   } from "../lib/setup-wizard";
   import type { SetupFinishResult, SetupKeysResult } from "../lib/stores/setup";
+  import { desktopRestartAvailable, requestBackendRestart } from "../lib/backend-restart";
+  import RestartBackendAction from "./RestartBackendAction.svelte";
 
   export let report: SetupReport | null = null;
   export let status: SystemStatus | null = null;
@@ -45,6 +48,9 @@
     lines: [],
     error: "Keys cannot be saved from here."
   });
+  // «Restart now» (Workstream 11): solo la app de escritorio puede reiniciar el backend.
+  export let restartAvailable: boolean = desktopRestartAvailable();
+  export let onRestart: () => void = () => void requestBackendRestart();
 
   const STEP_TITLES: Record<SetupStepId, string> = {
     mode: "How do you want to start?",
@@ -85,6 +91,7 @@
   $: coverage = report && draft ? report.coverage_by_mode[draft.dataMode] ?? [] : [];
   $: modeLocked = report ? dataModeLocked(report) : false;
   $: needsRestart = report && draft ? restartNeeded(report, draft) : false;
+  $: keysPending = report ? keysPendingRestart(report) : false;
   $: currentCurrency = status?.base_currency ?? report?.base_currency.current ?? "";
   $: title = result
     ? "Setup saved"
@@ -132,8 +139,9 @@
       errorText = outcome.error ?? "Setup could not be saved.";
       return;
     }
-    // GUA-20261021-14d: sin nada que leer, Finish cierra el asistente directamente.
-    if (closesOnFinish(outcome)) {
+    // GUA-20261021-14d: sin nada que leer, Finish cierra el asistente directamente. Con claves
+    // guardadas sin cargar, el resumen se queda para ofrecer el reinicio.
+    if (closesOnFinish(outcome) && !keysPending) {
       onClose();
       return;
     }
@@ -279,6 +287,11 @@
               Restart Gamma to switch to {dataModeLabel(draft.dataMode).toLowerCase()}. Until then Gamma keeps running in
               {report ? dataModeLabel(report.data_mode.current).toLowerCase() : "its current mode"}.
             </p>
+          {:else if keysPending}
+            <p class="notice warning">Restart Gamma to load the saved keys.</p>
+          {/if}
+          {#if result.restartRequired || keysPending}
+            <RestartBackendAction available={restartAvailable} {onRestart} />
           {/if}
           {#if result.lines.length}
             <ul class="lines">
@@ -511,6 +524,13 @@
         </div>
         {#if keyError}
           <p class="notice warning" role="alert">{keyError}</p>
+        {/if}
+        {#if keyLines.length || keysPending}
+          <RestartBackendAction
+            available={restartAvailable}
+            {onRestart}
+            hint={firstRun ? "Setup then opens again from the first step; saved keys are kept." : ""}
+          />
         {/if}
         <p class="note">
           Save key writes the key now, without finishing setup, to the .env file

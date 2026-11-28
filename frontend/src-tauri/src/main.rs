@@ -11,7 +11,8 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use reqwest::blocking::Client;
-use tauri::{AppHandle, Manager, RunEvent, WebviewWindowBuilder};
+use serde::Serialize;
+use tauri::{AppHandle, Manager, RunEvent, WebviewWindow, WebviewWindowBuilder};
 
 const API_HOST: &str = "127.0.0.1";
 const DEFAULT_API_PORT: u16 = 8000;
@@ -19,6 +20,14 @@ const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const FRONTEND_LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 const BUNDLED_BACKEND_NAME: &str = "gamma-backend";
 const LOG_TAIL_BYTES: usize = 2048;
+// Variable que pide al backend (src/api/desktop_entry.py) salir de forma ordenada cuando el shell
+// cierra su stdin. Solo el proceso padre puede hacerlo: no hay ningún endpoint de apagado.
+const SHUTDOWN_ON_STDIN_CLOSE_ENV: &str = "GAMMA_SHUTDOWN_ON_STDIN_CLOSE";
+// uvicorn espera hasta 5 s a las peticiones abiertas y después ejecuta runtime.shutdown();
+// pasado este margen el shell termina el proceso a la fuerza.
+const RESTART_STOP_TIMEOUT: Duration = Duration::from_secs(20);
+const PORT_RELEASE_TIMEOUT: Duration = Duration::from_secs(10);
+const RESTART_FAILURE_FILE: &str = "shell-restart-failure.txt";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum BackendMode {
@@ -35,6 +44,7 @@ impl BackendMode {
     }
 }
 
+#[derive(Clone)]
 struct BackendLaunch {
     mode: BackendMode,
     executable: PathBuf,
@@ -49,11 +59,24 @@ struct BackendLaunch {
     stderr_log: PathBuf,
 }
 
+/// Todo lo necesario para volver a lanzar el backend igual que al arrancar. El reinicio
+/// conserva el puerto y el token: la ventana principal los recibió en su script de
+/// inicialización, que se vuelve a ejecutar en cada recarga, así que siguen siendo válidos.
+#[derive(Clone)]
+struct BackendSession {
+    launch: BackendLaunch,
+    api_port: u16,
+    api_base: String,
+    api_session_token: String,
+}
+
 struct DesktopState {
     child: Mutex<Option<Child>>,
     frontend_loaded: AtomicBool,
     api_base: Mutex<Option<String>>,
     api_session_token: Mutex<Option<String>>,
+    session: Mutex<Option<BackendSession>>,
+    restarting: AtomicBool,
 }
 
 impl Default for DesktopState {
@@ -63,14 +86,81 @@ impl Default for DesktopState {
             frontend_loaded: AtomicBool::new(false),
             api_base: Mutex::new(None),
             api_session_token: Mutex::new(None),
+            session: Mutex::new(None),
+            restarting: AtomicBool::new(false),
         }
+    }
+}
+
+/// Cómo terminó el backend anterior durante un reinicio.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StopOutcome {
+    /// Salió solo tras cerrar stdin (apagado ordenado con runtime.shutdown()).
+    Graceful,
+    /// No salió a tiempo y se terminó a la fuerza.
+    Forced,
+    /// Ya no estaba en marcha.
+    NotRunning,
+}
+
+impl StopOutcome {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Graceful => "graceful",
+            Self::Forced => "forced",
+            Self::NotRunning => "not-running",
+        }
+    }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestartOutcome {
+    api_base: String,
+    log_dir: String,
+    previous_backend: &'static str,
+}
+
+/// Error que recibe el frontend: el detalle y la carpeta de logs para buscar más.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RestartFailure {
+    message: String,
+    log_dir: Option<String>,
+}
+
+impl RestartFailure {
+    fn new(message: impl Into<String>, log_dir: Option<&Path>) -> Self {
+        Self {
+            message: message.into(),
+            log_dir: log_dir.map(|path| path.display().to_string()),
+        }
+    }
+}
+
+/// Impide dos reinicios simultáneos; se libera al salir de ámbito, también si hay error.
+struct RestartGuard<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl<'a> RestartGuard<'a> {
+    fn acquire(flag: &'a AtomicBool) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| Self { flag })
+    }
+}
+
+impl Drop for RestartGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
     }
 }
 
 fn main() {
     let app = tauri::Builder::default()
         .manage(DesktopState::default())
-        .invoke_handler(tauri::generate_handler![open_external_url])
+        .invoke_handler(tauri::generate_handler![open_external_url, restart_backend])
         .on_page_load(|window, _payload| {
             if window.label() != "main" {
                 return;
@@ -122,6 +212,137 @@ fn open_external_url(url: String) -> Result<(), String> {
         .map_err(|error| format!("Failed to open external URL: {error}"))
 }
 
+/// Reinicia el backend desde la app (Setup tras guardar claves o cambiar demo/live).
+///
+/// Para el backend actual cerrando su stdin, espera a que salga (o lo termina pasado
+/// RESTART_STOP_TIMEOUT), lo vuelve a lanzar con la misma configuración, puerto y token y
+/// devuelve el control cuando /health responde. El frontend recarga la página después.
+#[tauri::command]
+async fn restart_backend(
+    app: AppHandle,
+    webview_window: WebviewWindow,
+) -> Result<RestartOutcome, RestartFailure> {
+    if webview_window.label() != "main" {
+        return Err(RestartFailure::new(
+            "Only the main Gamma window can restart the backend.",
+            None,
+        ));
+    }
+    // La espera es bloqueante (procesos y sondeo HTTP): fuera del hilo principal para no
+    // congelar la interfaz mientras dura.
+    tauri::async_runtime::spawn_blocking(move || restart_backend_blocking(&app))
+        .await
+        .map_err(|error| RestartFailure::new(format!("The restart task failed: {error}"), None))?
+}
+
+fn restart_backend_blocking(app: &AppHandle) -> Result<RestartOutcome, RestartFailure> {
+    let state = app.state::<DesktopState>();
+    let Some(_guard) = RestartGuard::acquire(&state.restarting) else {
+        return Err(RestartFailure::new(
+            "A backend restart is already in progress.",
+            None,
+        ));
+    };
+    let session = state
+        .session
+        .lock()
+        .map_err(|_| RestartFailure::new("Desktop state lock poisoned", None))?
+        .clone()
+        .ok_or_else(|| {
+            RestartFailure::new(
+                "The backend has not finished its first start yet. Close and reopen Gamma if it does not start.",
+                None,
+            )
+        })?;
+    let log_dir = session.launch.log_dir.clone();
+    match restart_child(&state.child, &session) {
+        Ok(stop) => Ok(RestartOutcome {
+            api_base: session.api_base.clone(),
+            log_dir: log_dir.display().to_string(),
+            previous_backend: stop.label(),
+        }),
+        Err(message) => {
+            // Como en el arranque: queda constancia en logs aunque el usuario cierre la app.
+            let _ = fs::write(log_dir.join(RESTART_FAILURE_FILE), &message);
+            Err(RestartFailure::new(message, Some(&log_dir)))
+        }
+    }
+}
+
+/// Núcleo del reinicio, sin estado de Tauri para poder probarlo con un proceso de prueba.
+fn restart_child(
+    slot: &Mutex<Option<Child>>,
+    session: &BackendSession,
+) -> Result<StopOutcome, String> {
+    let previous = slot
+        .lock()
+        .map_err(|_| "Backend state lock poisoned".to_string())?
+        .take();
+    let stop = match previous {
+        Some(mut child) => stop_backend_gracefully(&mut child, RESTART_STOP_TIMEOUT),
+        None => StopOutcome::NotRunning,
+    };
+    wait_for_port_release(session.api_port, PORT_RELEASE_TIMEOUT)?;
+    let restart_failure = session.launch.log_dir.join(RESTART_FAILURE_FILE);
+    clear_startup_artifacts([
+        session.launch.failure_report.as_path(),
+        restart_failure.as_path(),
+    ])?;
+    let mut child = spawn_backend(
+        &session.launch,
+        session.api_port,
+        &session.api_session_token,
+    )
+    .map_err(|error| format!("{error}\n\n{}", startup_diagnostics(&session.launch)))?;
+    let health_url = format!("{}/health", session.api_base);
+    wait_for_health(&mut child, &health_url, &session.launch)?;
+    *slot
+        .lock()
+        .map_err(|_| "Backend state lock poisoned".to_string())? = Some(child);
+    Ok(stop)
+}
+
+/// Pide un apagado ordenado cerrando stdin y espera a que el proceso salga; si no sale antes
+/// de `timeout`, lo termina. Nunca deja el proceso vivo.
+fn stop_backend_gracefully(child: &mut Child, timeout: Duration) -> StopOutcome {
+    if matches!(child.try_wait(), Ok(Some(_))) {
+        return StopOutcome::NotRunning;
+    }
+    drop(child.stdin.take());
+    let deadline = Instant::now() + timeout;
+    while Instant::now() < deadline {
+        if matches!(child.try_wait(), Ok(Some(_))) {
+            return StopOutcome::Graceful;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    StopOutcome::Forced
+}
+
+/// Espera a que el puerto del backend anterior quede libre antes de lanzar el nuevo. En
+/// desarrollo el ejecutable es el lanzador del venv, cuyo proceso hijo puede tardar un instante
+/// más en cerrar el socket.
+fn wait_for_port_release(port: u16, timeout: Duration) -> Result<(), String> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        match TcpListener::bind((API_HOST, port)) {
+            Ok(listener) => {
+                drop(listener);
+                return Ok(());
+            }
+            Err(error) if Instant::now() >= deadline => {
+                return Err(format!(
+                    "Port {port} on {API_HOST} was still in use {} seconds after the previous backend stopped: {error}. Another program may be using it; close Gamma and open it again.",
+                    timeout.as_secs()
+                ));
+            }
+            Err(_) => thread::sleep(Duration::from_millis(200)),
+        }
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn external_url_command(url: &str) -> Command {
     let mut command = Command::new("rundll32");
@@ -161,6 +382,15 @@ fn bootstrap_backend(app: &AppHandle) -> Result<(), String> {
             .lock()
             .map_err(|_| "Desktop state lock poisoned".to_string())? =
             Some(api_session_token.clone());
+        *state
+            .session
+            .lock()
+            .map_err(|_| "Desktop state lock poisoned".to_string())? = Some(BackendSession {
+            launch: launch.clone(),
+            api_port,
+            api_base: api_base.clone(),
+            api_session_token: api_session_token.clone(),
+        });
     }
 
     update_splash(
@@ -412,7 +642,11 @@ fn spawn_backend(
         .env(
             "GAMMA_APP_DATA_DIR",
             launch.cache_dir.parent().unwrap_or(&launch.cache_dir),
-        );
+        )
+        // stdin queda como canal de apagado: cerrarlo (reinicio) o que el shell termine pide al
+        // backend una salida ordenada.
+        .env(SHUTDOWN_ON_STDIN_CLOSE_ENV, "1")
+        .stdin(Stdio::piped());
 
     for key in [
         "MOCK_DATA",
@@ -752,5 +986,277 @@ impl Drop for DesktopState {
                 let _ = process.kill();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+
+    // Los tests vuelven a lanzar este mismo ejecutable con un filtro exacto para tener un proceso
+    // hijo real: un backend falso (cuando spawn_backend pone SHUTDOWN_ON_STDIN_CLOSE_ENV) o un
+    // proceso que espera el EOF de stdin o lo ignora (CHILD_MODE_ENV).
+    const CHILD_MODE_ENV: &str = "GAMMA_SHELL_TEST_CHILD";
+    const CHILD_TEST_ARGS: [&str; 4] = [
+        "tests::test_child_process",
+        "--exact",
+        "--nocapture",
+        "--test-threads=1",
+    ];
+
+    #[test]
+    fn test_child_process() {
+        if env::var(SHUTDOWN_ON_STDIN_CLOSE_ENV).as_deref() == Ok("1") {
+            run_fake_backend();
+            return;
+        }
+        match env::var(CHILD_MODE_ENV).as_deref() {
+            Ok("wait-for-eof") => {
+                let _ = std::io::stdin().read_to_end(&mut Vec::new());
+            }
+            Ok("ignore-stdin") => thread::sleep(Duration::from_secs(60)),
+            // Sin variables es un test vacío en el proceso de tests normal.
+            _ => {}
+        }
+    }
+
+    /// Responde 200 a cualquier petición en GAMMA_API_PORT y sale cuando stdin se cierra,
+    /// anotando cada arranque (con el token recibido) y cada parada en CACHE_DIR/journal.txt.
+    fn run_fake_backend() {
+        let port: u16 = env::var("GAMMA_API_PORT").unwrap().parse().unwrap();
+        let journal = PathBuf::from(env::var("CACHE_DIR").unwrap()).join("journal.txt");
+        let token = env::var("GAMMA_SESSION_TOKEN").unwrap_or_default();
+        append_line(&journal, &format!("start {} {token}", std::process::id()));
+        let listener = TcpListener::bind((API_HOST, port)).expect("fake backend could not bind");
+        thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buffer = [0_u8; 1024];
+                let _ = stream.read(&mut buffer);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+                );
+            }
+        });
+        let _ = std::io::stdin().read_to_end(&mut Vec::new());
+        append_line(&journal, &format!("stop {}", std::process::id()));
+    }
+
+    fn append_line(path: &Path, line: &str) {
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        writeln!(file, "{line}").unwrap();
+    }
+
+    fn temp_root(name: &str) -> PathBuf {
+        let root = env::temp_dir().join(format!("gamma-shell-test-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn free_port() -> u16 {
+        TcpListener::bind((API_HOST, 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    fn fake_session(root: &Path) -> BackendSession {
+        let log_dir = root.join("logs");
+        let cache_dir = root.join("cache");
+        fs::create_dir_all(&log_dir).unwrap();
+        fs::create_dir_all(&cache_dir).unwrap();
+        let port = free_port();
+        BackendSession {
+            launch: BackendLaunch {
+                mode: BackendMode::Development,
+                executable: env::current_exe().unwrap(),
+                args: CHILD_TEST_ARGS.iter().map(|arg| arg.to_string()).collect(),
+                working_dir: root.to_path_buf(),
+                sample_data_dir: root.to_path_buf(),
+                cache_dir,
+                history_dir: root.join("data"),
+                log_dir: log_dir.clone(),
+                failure_report: log_dir.join("backend-failure.txt"),
+                stdout_log: log_dir.join("backend-stdout.log"),
+                stderr_log: log_dir.join("backend-stderr.log"),
+            },
+            api_port: port,
+            api_base: format!("http://{API_HOST}:{port}"),
+            api_session_token: "test-session-token".to_string(),
+        }
+    }
+
+    fn spawn_helper(mode: &str) -> Child {
+        Command::new(env::current_exe().unwrap())
+            .args(CHILD_TEST_ARGS)
+            .env(CHILD_MODE_ENV, mode)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn restart_stops_the_backend_cleanly_and_reuses_port_and_token() {
+        let root = temp_root("restart");
+        let session = fake_session(&root);
+        let mut first = spawn_backend(
+            &session.launch,
+            session.api_port,
+            &session.api_session_token,
+        )
+        .unwrap();
+        let health_url = format!("{}/health", session.api_base);
+        // La comprobación de salud deja una conexión cerrada por el servidor (TIME_WAIT) en ese
+        // puerto: el reinicio tiene que poder volver a escuchar en él igualmente.
+        wait_for_health(&mut first, &health_url, &session.launch).unwrap();
+        let slot = Mutex::new(Some(first));
+        fs::write(session.launch.failure_report.as_path(), "stale").unwrap();
+
+        let outcome = restart_child(&slot, &session).unwrap();
+
+        assert_eq!(outcome, StopOutcome::Graceful);
+        assert!(
+            !session.launch.failure_report.exists(),
+            "a stale failure report must not survive a restart"
+        );
+        let journal = fs::read_to_string(session.launch.cache_dir.join("journal.txt")).unwrap();
+        let lines: Vec<&str> = journal.lines().collect();
+        assert_eq!(lines.len(), 3, "unexpected journal: {journal}");
+        let first_pid = lines[0].split(' ').nth(1).unwrap();
+        assert_eq!(lines[0], format!("start {first_pid} test-session-token"));
+        assert_eq!(lines[1], format!("stop {first_pid}"));
+        assert!(lines[2].starts_with("start ") && lines[2].ends_with(" test-session-token"));
+        assert_ne!(lines[2].split(' ').nth(1).unwrap(), first_pid);
+        Client::builder()
+            .no_proxy()
+            .build()
+            .unwrap()
+            .get(&health_url)
+            .send()
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+
+        let mut second = slot
+            .lock()
+            .unwrap()
+            .take()
+            .expect("restart must keep the new backend");
+        assert_eq!(
+            stop_backend_gracefully(&mut second, Duration::from_secs(10)),
+            StopOutcome::Graceful
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn restart_reports_where_the_logs_are_when_the_backend_cannot_start() {
+        let root = temp_root("restart-failure");
+        let mut session = fake_session(&root);
+        session.launch.executable = root.join("missing-backend.exe");
+        let slot = Mutex::new(None);
+
+        let error = restart_child(&slot, &session).unwrap_err();
+
+        assert!(
+            error.contains("Failed to start development backend"),
+            "{error}"
+        );
+        assert!(error.contains("backend-stderr.log"), "{error}");
+        assert!(slot.lock().unwrap().is_none());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stop_closes_stdin_and_waits_for_a_clean_exit() {
+        let mut child = spawn_helper("wait-for-eof");
+        assert_eq!(
+            stop_backend_gracefully(&mut child, Duration::from_secs(10)),
+            StopOutcome::Graceful
+        );
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn stop_forces_a_backend_that_does_not_exit_in_time() {
+        let mut child = spawn_helper("ignore-stdin");
+        assert_eq!(
+            stop_backend_gracefully(&mut child, Duration::from_millis(500)),
+            StopOutcome::Forced
+        );
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
+    #[test]
+    fn stop_reports_a_backend_that_already_exited() {
+        let mut child = spawn_helper("wait-for-eof");
+        drop(child.stdin.take());
+        child.wait().unwrap();
+        assert_eq!(
+            stop_backend_gracefully(&mut child, Duration::from_secs(1)),
+            StopOutcome::NotRunning
+        );
+    }
+
+    #[test]
+    fn port_release_waits_until_the_old_listener_closes() {
+        let listener = TcpListener::bind((API_HOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let started = Instant::now();
+        let holder = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(400));
+            drop(listener);
+        });
+        wait_for_port_release(port, Duration::from_secs(5)).unwrap();
+        assert!(started.elapsed() >= Duration::from_millis(300));
+        holder.join().unwrap();
+    }
+
+    #[test]
+    fn port_release_gives_up_while_another_program_holds_the_port() {
+        let listener = TcpListener::bind((API_HOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let error = wait_for_port_release(port, Duration::from_millis(400)).unwrap_err();
+        assert!(error.contains(&format!("Port {port}")), "{error}");
+        drop(listener);
+    }
+
+    #[test]
+    fn only_one_restart_runs_at_a_time() {
+        let flag = AtomicBool::new(false);
+        let guard = RestartGuard::acquire(&flag).expect("first restart starts");
+        assert!(RestartGuard::acquire(&flag).is_none());
+        drop(guard);
+        assert!(RestartGuard::acquire(&flag).is_some());
+    }
+
+    #[test]
+    fn restart_results_serialize_in_the_shape_the_frontend_reads() {
+        let failure = RestartFailure::new("Backend exited early", Some(Path::new("C:/Gamma/logs")));
+        assert_eq!(
+            serde_json::to_value(&failure).unwrap(),
+            serde_json::json!({ "message": "Backend exited early", "logDir": "C:/Gamma/logs" })
+        );
+        let outcome = RestartOutcome {
+            api_base: "http://127.0.0.1:8000".to_string(),
+            log_dir: "C:/Gamma/logs".to_string(),
+            previous_backend: StopOutcome::Forced.label(),
+        };
+        assert_eq!(
+            serde_json::to_value(&outcome).unwrap(),
+            serde_json::json!({
+                "apiBase": "http://127.0.0.1:8000",
+                "logDir": "C:/Gamma/logs",
+                "previousBackend": "forced"
+            })
+        );
     }
 }

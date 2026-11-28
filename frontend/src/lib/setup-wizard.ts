@@ -107,6 +107,11 @@ export function restartNeeded(report: SetupReport, draft: SetupDraft): boolean {
   return !dataModeLocked(report) && draft.dataMode !== report.data_mode.current;
 }
 
+/** Hay claves guardadas en el .env que el backend en marcha aún no ha cargado. */
+export function keysPendingRestart(report: SetupReport): boolean {
+  return Boolean(report.copilot.pending_restart) || report.providers.some((provider) => Boolean(provider.pending_restart));
+}
+
 function collapseSpaces(value: string): string {
   return value.split(/\s+/).filter(Boolean).join(" ");
 }
