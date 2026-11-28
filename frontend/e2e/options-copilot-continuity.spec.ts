@@ -1,4 +1,17 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
+import { OPTIONS_FIXTURE_NOW } from "./options-fixture-clock";
+
+// Con el reloj real, 20261120 ya ha vencido y el horizonte por defecto de las
+// plantillas depende del día; se fija al instante en que se fechó el fixture.
+test.beforeEach(async ({ page }) => {
+  await page.clock.setFixedTime(OPTIONS_FIXTURE_NOW);
+});
+
+// Nombres accesibles propios desde GUA-20261021-16: el botón de la vista no
+// colisiona con el Copilot de la cabecera y cada plantilla anuncia su postura.
+const sendToCopilot = (page: Page) =>
+  page.getByRole("button", { name: "Send this options surface to Copilot", exact: true });
+const putSpreadTemplate = (page: Page) => page.getByRole("button", { name: /^Put Spread template\b/ });
 
 test("the app shell keeps an explicit Options handoff over an older conversation scope", async ({ page }) => {
   test.setTimeout(60_000);
@@ -32,7 +45,7 @@ test("the app shell keeps an explicit Options handoff over an older conversation
   });
   await page.goto("/", { waitUntil: "domcontentloaded" });
   await expect(page.getByRole("heading", { name: "GOOGL", exact: true })).toBeVisible({ timeout: 30_000 });
-  await page.locator("section.view").getByRole("button", { name: "Copilot", exact: true }).click();
+  await sendToCopilot(page).click();
   await expect.poll(() => sessionLoaded).toBe(true);
   await expect(page.locator(".context-trigger")).toContainText("Options");
 });
@@ -43,10 +56,10 @@ for (const width of [1440, 1200, 800]) {
     page.on("pageerror", (error) => errors.push(error.message));
     await page.setViewportSize({ width, height: 960 });
     await page.goto("/e2e/options-copilot-harness.html");
-    await page.getByRole("button", { name: "Put Spread", exact: true }).click();
+    await putSpreadTemplate(page).click();
     await expect(page.locator(".leg-row")).toHaveCount(2);
     await page.screenshot({ path: testInfo.outputPath("options.png") });
-    await page.getByRole("button", { name: "Copilot", exact: true }).click();
+    await sendToCopilot(page).click();
     await expect(page.locator("textarea")).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath("copilot.png") });
     expect(errors).toEqual([]);
@@ -56,11 +69,11 @@ for (const width of [1440, 1200, 800]) {
 test("a selected expiry and sized spread survive Options → Copilot → Options", async ({ page }) => {
   await page.goto("/e2e/options-copilot-harness.html");
   await page.locator(".builder-controls select").nth(2).selectOption("20270115");
-  await page.getByRole("button", { name: "Put Spread", exact: true }).click();
+  await putSpreadTemplate(page).click();
   await page.getByLabel("Contracts per structure").fill("3");
   await page.getByLabel("Contracts per structure").blur();
   const legs = await page.locator(".leg-row strong").allTextContents();
-  await page.getByRole("button", { name: "Copilot", exact: true }).click();
+  await sendToCopilot(page).click();
   await page.getByRole("button", { name: "Return to Options" }).click();
   await expect(page.getByLabel("Contracts per structure")).toHaveValue("3");
   await expect(page.locator(".builder-controls select").nth(2)).toHaveValue("20270115");
@@ -69,7 +82,7 @@ test("a selected expiry and sized spread survive Options → Copilot → Options
 
 test("a symbol change clears old legs, marks and sizing", async ({ page }) => {
   await page.goto("/e2e/options-copilot-harness.html");
-  await page.getByRole("button", { name: "Put Spread", exact: true }).click();
+  await putSpreadTemplate(page).click();
   await expect(page.locator(".legs-panel")).toContainText("340");
   await page.getByLabel("Contracts per structure").fill("3");
   await page.getByLabel("Contracts per structure").blur();
@@ -82,11 +95,11 @@ test("a symbol change clears old legs, marks and sizing", async ({ page }) => {
 test("edits to a temporary Copilot option set survive returning to Options", async ({ page }) => {
   await page.goto("/e2e/options-copilot-harness.html?temporary=1");
   await expect(page.locator(".leg-row")).toHaveCount(1);
-  await page.getByRole("button", { name: "Put Spread", exact: true }).click();
+  await putSpreadTemplate(page).click();
   await expect(page.locator(".leg-row")).toHaveCount(2);
   await page.getByLabel("Contracts per structure").fill("3");
   await page.getByLabel("Contracts per structure").blur();
-  await page.getByRole("button", { name: "Copilot", exact: true }).click();
+  await sendToCopilot(page).click();
   await page.getByRole("button", { name: "Return to Options" }).click();
   await expect(page.locator(".leg-row")).toHaveCount(2);
   await expect(page.getByLabel("Contracts per structure")).toHaveValue("3");
@@ -116,14 +129,18 @@ test("submission and Operator retry retain the exact Options snapshot after back
     } else await route.fulfill({ json: request.url().endsWith("/sessions") ? [detail.session] : detail });
   });
   await page.goto("/e2e/options-copilot-harness.html");
-  await page.getByRole("button", { name: "Put Spread", exact: true }).click();
-  await page.getByRole("button", { name: "Copilot", exact: true }).click();
+  await putSpreadTemplate(page).click();
+  await sendToCopilot(page).click();
   await page.getByRole("button", { name: "Background surface update" }).click();
   await page.getByRole("button", { name: "Operator", exact: true }).click();
   await page.locator("textarea").last().fill("Evaluate this exact GOOGL spread");
   await page.getByRole("button", { name: "Run Operator", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Retry", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  // El turno fallido ofrece Retry en su propia tarjeta (GUA-20261021-6) y en el
+  // compositor; ambos llaman al mismo handleRetry. Se usa el de la tarjeta.
+  const retry = page.getByRole("region", { name: "Copilot result state" })
+    .getByRole("button", { name: "Retry", exact: true });
+  await expect(retry).toBeEnabled();
+  await retry.click();
   await expect.poll(() => requests.length).toBe(2);
   expect(requests[0].context.iv_state.surface.symbol).toBe("GOOGL");
   expect(requests[0].context.iv_state.workbench.legs).toHaveLength(2);

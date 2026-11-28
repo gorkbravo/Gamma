@@ -10,7 +10,7 @@ test("Portfolio exposes mock provenance and independent partial/degraded states"
   await expect(status.getByText("Partial quote snapshot", { exact: true })).toBeVisible();
   await expect(status.getByText("Local history is degraded", { exact: true })).toBeVisible();
   await expect(status.getByText("Cash 0% benchmark fallback", { exact: true })).toBeVisible();
-  await expect(page.locator(".source-line")).toContainText("MOCK / DEMO");
+  await expect(page.locator(".source-line")).toContainText("Mock / demo");
   await expect(page.locator(".source-line")).toContainText("Mocked");
   await expect(page.getByText("Raw provider diagnostic detail remains in the console.")).toBeHidden();
 
@@ -93,7 +93,7 @@ test("Portfolio remains contained and operable at a narrow viewport", async ({ p
   await page.goto(harness);
 
   await expect(page.getByRole("heading", { name: "Portfolio Performance" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "MOCK / DEMO" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Mock / demo" })).toBeVisible();
   await expect(page.getByLabel("Filter portfolio positions")).toBeVisible();
   const layout = await page.evaluate(() => ({
     viewport: window.innerWidth,
