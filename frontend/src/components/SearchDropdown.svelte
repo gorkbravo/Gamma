@@ -1,10 +1,7 @@
 <script context="module" lang="ts">
   let nextSearchDropdownId = 0;
-</script>
 
-<script lang="ts">
-  import { createEventDispatcher } from "svelte";
-
+  // Tipo público: se declara en el script de módulo para poder importarlo desde otros ficheros.
   export interface SearchDropdownItem {
     id: string;
     primary: string;
@@ -12,6 +9,10 @@
     state?: string | null;
     selected?: boolean;
   }
+</script>
+
+<script lang="ts">
+  import { createEventDispatcher } from "svelte";
 
   export let value = "";
   export let placeholder = "Search";

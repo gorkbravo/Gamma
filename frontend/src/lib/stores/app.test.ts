@@ -752,12 +752,12 @@ describe("app store orchestration", () => {
   it("normalizes and clears the shared equity lens", () => {
     const selection = setSharedEquitySelection(" aapl ", {
       label: " Apple Inc. ",
-      sourceTab: "research"
+      sourceTab: "equity_research"
     });
 
     expect(selection?.symbol).toBe("AAPL");
     expect(selection?.label).toBe("Apple Inc.");
-    expect(selection?.sourceTab).toBe("research");
+    expect(selection?.sourceTab).toBe("equity_research");
     expect(get(sharedEquitySelection)?.symbol).toBe("AAPL");
 
     clearSharedEquitySelection();

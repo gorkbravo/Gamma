@@ -260,7 +260,7 @@ export interface ResearchDraftState {
 export interface SharedEquitySelection {
   symbol: string;
   label: string | null;
-  sourceTab: TabId | "research" | null;
+  sourceTab: TabId | null;
   updatedAt: string;
 }
 
@@ -1031,7 +1031,7 @@ export function setResearchDraft(nextDraft: ResearchDraftState) {
 
 export function setSharedEquitySelection(
   symbol: string,
-  options: { label?: string | null; sourceTab?: TabId | "research" | null } = {}
+  options: { label?: string | null; sourceTab?: TabId | null } = {}
 ) {
   const normalizedSymbol = symbol.trim().toUpperCase();
   if (!normalizedSymbol) {

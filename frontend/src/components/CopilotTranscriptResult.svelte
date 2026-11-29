@@ -431,19 +431,22 @@
           <ul class="warnings">{#each block.warnings as warning}<li>{warning}</li>{/each}</ul>
         {/if}
         {#if block.mutation?.run_id && result?.status === "interrupted" && ["applied", "rejected"].includes(block.mutation.status)}
+          <!-- Constante local: el estrechamiento a no nulo de `block.mutation` no llega al cierre del clic. -->
+          {@const interruptedMutation = block.mutation}
           <div class="confirmation-actions">
             <button type="button" disabled={resolvingMutationId != null || onConfirmMutation == null}
-              on:click={() => resolveMutation("confirm", block.mutation)}>Continue interrupted run</button>
+              on:click={() => resolveMutation("confirm", interruptedMutation)}>Continue interrupted run</button>
           </div>
           {#if mutationResolutionError}<p class="mutation-error" role="alert">{mutationResolutionError}</p>{/if}
         {/if}
         {#if block.mutation && block.mutation.status === "pending"}
+          {@const pendingMutation = block.mutation}
           <div class="confirmation-actions" aria-label="Mutation confirmation actions">
             <button
               type="button"
               class="confirm-action"
               disabled={resolvingMutationId != null || onConfirmMutation == null}
-              on:click={() => resolveMutation("confirm", block.mutation)}
+              on:click={() => resolveMutation("confirm", pendingMutation)}
             >
               {resolvingMutationId === block.mutation.mutation_id ? "Continuing…" : block.mutation.run_id ? "Approve and continue" : "Confirm and apply"}
             </button>
@@ -451,7 +454,7 @@
               type="button"
               class="reject-action"
               disabled={resolvingMutationId != null || onRejectMutation == null}
-              on:click={() => resolveMutation("reject", block.mutation)}
+              on:click={() => resolveMutation("reject", pendingMutation)}
             >
               {block.mutation.run_id ? "Reject and continue" : "Reject"}
             </button>
@@ -751,10 +754,6 @@
     font-size: var(--text-base);
     line-height: var(--leading-normal);
     overflow-wrap: anywhere;
-  }
-
-  .field p.emphasis {
-    color: var(--text-0);
   }
 
   ul {

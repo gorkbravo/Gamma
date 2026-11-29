@@ -742,12 +742,11 @@
             <div class="msg assistant">
               <div class="role-tag">PLAN</div>
               <div class="assistant-body">
+                <!-- En el modo agente los callbacks de confirmación siempre valían null (aquí `roleMode` nunca es "operator"); se omiten y quedan en su valor por defecto, null. -->
                 <CopilotTranscriptResult
                   result={null}
                   {researchPlan}
                   {onOpenSource}
-                  onConfirmMutation={roleMode === "operator" ? onConfirmMutation : null}
-                  onRejectMutation={roleMode === "operator" ? onRejectMutation : null}
                 />
               </div>
             </div>

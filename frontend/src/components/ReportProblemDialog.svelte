@@ -175,6 +175,8 @@
     {#if previewError}
       <p class="notice warning" role="alert">Gamma could not build the report: {previewError}</p>
     {:else if report}
+      <!-- El bloque se desplaza: necesita foco de teclado para poder recorrerlo (WCAG 2.1.1). -->
+      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <pre tabindex="0" aria-label="Report contents">{reportText}</pre>
     {:else}
       <p class="note" aria-live="polite">Building the report…</p>

@@ -7,9 +7,9 @@
   import { toProvenanceBadge } from "../lib/provenance";
   import type { IdeaPinDraft } from "../lib/api/types";
   import CommodityCurveHistory from "../components/CommodityCurveHistory.svelte";
-  import TimeSeriesChart, { type ChartSeries } from "../components/TimeSeriesChart.svelte";
+  import TimeSeriesChart, { type ChartPoint, type ChartSeries } from "../components/TimeSeriesChart.svelte";
   import Sparkline from "../components/Sparkline.svelte";
-  import { weekOverWeekChange } from "../lib/chart-data";
+  import { asChartTime, chartTimeFromTimestamp, weekOverWeekChange } from "../lib/chart-data";
   import type {
     CommodityCrossDomainLink,
     CommodityCurveSnapshot,
@@ -406,7 +406,7 @@
         type: "area",
         data: history.points
           .map((point) => ({
-            time: Math.floor(new Date(point.timestamp).getTime() / 1000),
+            time: chartTimeFromTimestamp(point.timestamp),
             value: point.value
           }))
           .filter((point) => Number.isFinite(point.time) && Number.isFinite(point.value))
@@ -428,14 +428,14 @@
         tickLabel: relativeContractLabel(index),
         value: node.price
       }))
-      .filter((point): point is { time: number; value: number } => Number.isFinite(point.time) && point.value != null && Number.isFinite(point.value));
+      .filter((point): point is ChartPoint & { tickLabel: string } => Number.isFinite(point.time) && point.value != null && Number.isFinite(point.value));
     const previous = curve.nodes
       .map((node, index) => ({
         time: relativeContractTimestamp(index),
         tickLabel: relativeContractLabel(index),
         value: node.previous_price
       }))
-      .filter((point): point is { time: number; value: number } => Number.isFinite(point.time) && point.value != null && Number.isFinite(point.value));
+      .filter((point): point is ChartPoint & { tickLabel: string } => Number.isFinite(point.time) && point.value != null && Number.isFinite(point.value));
     return [
       {
         id: `${curve.instrument_id}-curve-current`,
@@ -607,7 +607,7 @@
               ? s.points
                   .slice(-260)
                   .map((point) => ({
-                    time: Math.floor(new Date(point.timestamp).getTime() / 1000),
+                    time: chartTimeFromTimestamp(point.timestamp),
                     value: (point.value / first) * 100
                   }))
                   .filter((point) => Number.isFinite(point.time) && Number.isFinite(point.value))
@@ -839,7 +839,7 @@
   }
 
   function relativeContractTimestamp(index: number) {
-    return Math.floor(Date.UTC(2000, index, 1) / 1000);
+    return asChartTime(Math.floor(Date.UTC(2000, index, 1) / 1000));
   }
 
   function relativeContractLabel(index: number) {

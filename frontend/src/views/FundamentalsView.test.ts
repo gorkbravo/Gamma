@@ -141,7 +141,20 @@ describe("FundamentalsView", () => {
     const { body } = render(FundamentalsView, {
       props: {
         focusedTicker: "XLE",
-        search: { results: [{ ticker: "XEL", name: "Xcel Energy" }] },
+        search: {
+          results: [
+            {
+              ticker: "XEL",
+              name: "Xcel Energy",
+              cik: "0000072903",
+              exchange: "Nasdaq",
+              source_provider: "sec",
+              retrieved_at: null,
+              origin: "fixture",
+              transformation_note: null
+            }
+          ]
+        },
         selectedTicker: null,
         overview: null,
         financials: null,

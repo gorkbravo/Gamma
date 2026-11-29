@@ -262,13 +262,17 @@ describe("StrategyScriptWorkspace", () => {
           source_timestamp: null,
           retrieved_at: "2026-08-29T12:00:00",
           transformation_note: "Bounded equity export",
-          source_kind: "gamma_state" as const
+          source_kind: "gamma_state" as const,
+          artifact_ref: "artifact:input:spy.csv"
         }],
         dataset_refs: [{ domain: "equity_history", object_id: "SPY" }],
         source_refs: [{ provider: "gamma_market_data" }],
         total_bytes: 20,
         manifest_sha256: "b".repeat(64),
         warnings: [],
+        source_provider: "gamma_research_script_inputs",
+        origin: "fixture",
+        transformation_note: null,
         contract_version: "research-script-input.v1"
       },
       runComparison: {

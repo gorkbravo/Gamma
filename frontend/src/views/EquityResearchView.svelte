@@ -11,7 +11,8 @@
   import PinToIdea from "../components/PinToIdea.svelte";
   import { buildReopenEnvelope, captureMetric, pinSourceFromProvenance } from "../lib/ideas";
   import type { IdeaPinDraft } from "../lib/api/types";
-  import TimeSeriesChart, { type ChartSeries } from "../components/TimeSeriesChart.svelte";
+  import TimeSeriesChart, { type ChartPoint, type ChartSeries } from "../components/TimeSeriesChart.svelte";
+  import { asChartTime, chartTimeFromTimestamp } from "../lib/chart-data";
   import { toProvenanceBadge } from "../lib/provenance";
   import type {
     ResearchConstituent,
@@ -698,7 +699,7 @@
 
   function toChartPoint(point: TimeSeriesPoint) {
     return {
-      time: Math.floor(new Date(point.timestamp).getTime() / 1000),
+      time: chartTimeFromTimestamp(point.timestamp),
       value: point.value
     };
   }
@@ -708,7 +709,7 @@
     return points.map((point) => {
       cumulative *= 1 + point.value;
       return {
-        time: Math.floor(new Date(point.timestamp).getTime() / 1000),
+        time: chartTimeFromTimestamp(point.timestamp),
         value: cumulative
       };
     });
@@ -724,11 +725,11 @@
         const mean = slice.reduce((sum, value) => sum + value, 0) / slice.length;
         const variance = slice.reduce((sum, value) => sum + (value - mean) ** 2, 0) / Math.max(slice.length - 1, 1);
         return {
-          time: Math.floor(new Date(point.timestamp).getTime() / 1000),
+          time: chartTimeFromTimestamp(point.timestamp),
           value: Math.sqrt(variance) * Math.sqrt(252)
         };
       })
-      .filter((point): point is { time: number; value: number } => point !== null);
+      .filter((point): point is ChartPoint => point !== null);
   }
 
   function rollingBetaLike(
@@ -773,11 +774,11 @@
             ? covariance / benchmarkVariance
             : covariance / Math.sqrt(Math.max(perfVariance, 0) * benchmarkVariance || 1);
         return {
-          time: Math.floor(point.ts / 1000),
+          time: asChartTime(Math.floor(point.ts / 1000)),
           value
         };
       })
-      .filter((point): point is { time: number; value: number } => point !== null);
+      .filter((point): point is ChartPoint => point !== null);
   }
 
   function chartEmptyMessage(modeId: ChartMode, currentResult: ResearchResult | null) {
@@ -1183,7 +1184,7 @@
                 cumulative *= 1 + point.value;
                 peak = Math.max(peak, cumulative);
                 return {
-                  time: Math.floor(new Date(point.timestamp).getTime() / 1000),
+                  time: chartTimeFromTimestamp(point.timestamp),
                   value: cumulative / peak - 1
                 };
               })
@@ -1231,7 +1232,7 @@
             value: point.value / benchmarkValue - 1
           };
         })
-        .filter((point): point is { time: number; value: number } => point !== null);
+        .filter((point): point is ChartPoint => point !== null);
       chartSeries = relative.length
         ? [
             {

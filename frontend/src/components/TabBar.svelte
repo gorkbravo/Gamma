@@ -1,12 +1,16 @@
-<script lang="ts">
+<script module lang="ts">
   import type { TabId } from "../lib/api/types";
-  import { getDropIndexFromPointer } from "../lib/tab-reorder";
 
+  // Tipo público: se declara en el script de módulo para poder importarlo desde otros ficheros.
   export interface TabBarItem {
     id: TabId;
     label: string;
     pinned: boolean;
   }
+</script>
+
+<script lang="ts">
+  import { getDropIndexFromPointer } from "../lib/tab-reorder";
 
   export let activeTab: TabId = "portfolio";
   export let open = false;

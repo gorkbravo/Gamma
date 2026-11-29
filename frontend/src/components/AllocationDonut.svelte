@@ -1,4 +1,5 @@
-<script lang="ts">
+<script module lang="ts">
+  // Tipo público: se declara en el script de módulo para poder importarlo desde otros ficheros.
   export interface AllocationSlice {
     label: string;
     value: number;
@@ -6,7 +7,9 @@
     color: string;
     unrealizedPnl?: number | null;
   }
+</script>
 
+<script lang="ts">
   export let slices: AllocationSlice[] = [];
   export let size = 188;
 

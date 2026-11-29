@@ -1,12 +1,15 @@
-<script lang="ts">
-  import { apiInstantDate } from "../lib/time";
-  import type { DiagnosticsResponse } from "../lib/api/types";
-
+<script module lang="ts">
+  // Tipo público: se declara en el script de módulo para poder importarlo desde otros ficheros.
   export interface DiagnosticsEntry {
     label: string;
     message: string;
     tone: "info" | "warning" | "error" | "action";
   }
+</script>
+
+<script lang="ts">
+  import { apiInstantDate } from "../lib/time";
+  import type { DiagnosticsResponse } from "../lib/api/types";
 
   export let diagnostics: DiagnosticsResponse | null = null;
   export let loading = false;

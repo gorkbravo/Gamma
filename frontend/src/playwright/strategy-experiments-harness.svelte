@@ -13,6 +13,7 @@
   const fixture = new URLSearchParams(location.search).has("fixture");
   const points = Array.from({ length: 260 }, (_, i) => ({ timestamp: new Date(Date.UTC(2025, 0, 1 + i)).toISOString(), value: 0.002 + (i % 7 - 3) * 0.001 }));
   const benchmark: GammaResearchObject = { object_id: "fixture-spy", object_type: "history", display_name: "SPY", source_tab: "strategy_lab",
+    source_mode: null, available_start: null, available_end: null, provider_summary: null,
     symbols: ["SPY"], constituents: [], weights: [], resolver_capabilities: ["benchmark"], warnings: [],
     provenance: { source_provider: "fixture" }, return_points: points.map(p => ({ ...p, value: p.value * 0.6 })) };
   strategyComposerDraft.update((draft) => ({ ...draft, legs: draft.legs.slice(0, 2).map((leg, i) => ({ ...leg, weight: i ? -1 : 1 })),

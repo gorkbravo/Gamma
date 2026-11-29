@@ -7,6 +7,7 @@
   import { STRATEGY_EXPERIMENT_CONTRACT, savedStrategyExperiment, frozenExperimentDraft, frozenExperimentBenchmark } from "../lib/strategy-experiments";
   import { apiInstantDate } from "../lib/time";
   import TimeSeriesChart, { type ChartSeries } from "../components/TimeSeriesChart.svelte";
+  import { chartTimeFromTimestamp } from "../lib/chart-data";
   import { toProvenanceBadge } from "../lib/provenance";
   import type {
     GammaResearchObject,
@@ -483,7 +484,7 @@
 
   function toChartPoint(point: TimeSeriesPoint) {
     return {
-      time: Math.floor(new Date(point.timestamp).getTime() / 1000),
+      time: chartTimeFromTimestamp(point.timestamp),
       value: point.value
     };
   }
@@ -649,10 +650,10 @@
     const points = activeStrategyResult?.rolling_points ?? [];
     const betaData = points
       .filter((point) => point.rolling_beta != null && Number.isFinite(point.rolling_beta))
-      .map((point) => ({ time: Math.floor(new Date(point.timestamp).getTime() / 1000), value: point.rolling_beta as number }));
+      .map((point) => ({ time: chartTimeFromTimestamp(point.timestamp), value: point.rolling_beta as number }));
     const corrData = points
       .filter((point) => point.rolling_correlation != null && Number.isFinite(point.rolling_correlation))
-      .map((point) => ({ time: Math.floor(new Date(point.timestamp).getTime() / 1000), value: point.rolling_correlation as number }));
+      .map((point) => ({ time: chartTimeFromTimestamp(point.timestamp), value: point.rolling_correlation as number }));
     const series: ChartSeries[] = [];
     if (betaData.length) {
       series.push({ id: "rolling_beta", label: "Rolling Beta", color: "var(--chart-primary)", type: "line" as const, data: betaData });

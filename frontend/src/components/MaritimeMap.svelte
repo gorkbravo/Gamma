@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
   import maplibregl from "maplibre-gl";
+  // maplibre-gl no reexporta los tipos de expresión; vienen de su propia especificación de estilos
+  // (dependencia de maplibre-gl). Importación solo de tipos: no añade nada al bundle.
+  import type { ExpressionSpecification } from "@maplibre/maplibre-gl-style-spec";
   import "maplibre-gl/dist/maplibre-gl.css";
   import { WS_BASE, sessionWebSocketProtocols } from "../lib/api/client";
   import { apiInstantDate } from "../lib/time";
@@ -324,9 +327,8 @@
   function applyProjection() {
     if (!map) return;
     try {
-      (map as Record<string, unknown> & { setProjection?: (p: unknown) => void }).setProjection?.(
-        is3D ? { type: "globe" } : { type: "mercator" }
-      );
+      // `?.` conserva la tolerancia a versiones sin `setProjection` que daba el código original.
+      map.setProjection?.(is3D ? { type: "globe" } : { type: "mercator" });
     } catch {
       /* older version — ignore */
     }
@@ -436,7 +438,7 @@
   }
 
   function ensureLiveSocket() {
-    if (liveSocket && [WebSocket.OPEN, WebSocket.CONNECTING].includes(liveSocket.readyState)) {
+    if (liveSocket && (liveSocket.readyState === WebSocket.OPEN || liveSocket.readyState === WebSocket.CONNECTING)) {
       return;
     }
     liveStatus = "connecting";
@@ -536,7 +538,7 @@
     if (liveSocket) {
       const socket = liveSocket;
       liveSocket = null;
-      if ([WebSocket.OPEN, WebSocket.CONNECTING].includes(socket.readyState)) {
+      if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) {
         socket.close(1000, reason);
       }
     }
@@ -753,7 +755,7 @@
     vesselGroupFilters = Object.fromEntries(VESSEL_GROUPS.map((group) => [group, value]));
   }
 
-  function groupColorExpression(propertyName: string) {
+  function groupColorExpression(propertyName: string): ExpressionSpecification {
     return [
       "match", ["get", propertyName],
       "tanker", VESSEL_COLORS.tanker,
@@ -803,7 +805,7 @@
     }
   }
 
-  function vesselIconExpression() {
+  function vesselIconExpression(): ExpressionSpecification {
     return [
       "match", ["get", "vessel_group"],
       "tanker", "vessel-chevron-tanker",
@@ -818,7 +820,7 @@
     ];
   }
 
-  function stressColorExpression() {
+  function stressColorExpression(): ExpressionSpecification {
     return [
       "match", ["get", "tone"],
       "high", token("--negative"),
@@ -865,7 +867,7 @@
         attribution: "Shipping lanes: P. Benden / CIA, CC BY-SA 4.0",
       });
       // Width scaled by lane importance: Major > Middle > Minor
-      const laneWidth = (major: number, middle: number, minor: number) => [
+      const laneWidth = (major: number, middle: number, minor: number): ExpressionSpecification => [
         "match", ["get", "Type"],
         "Major", major, "Middle", middle, minor
       ];
@@ -1168,15 +1170,17 @@
         if (!map || !popup || !e.features?.length) return;
         map.getCanvas().style.cursor = "crosshair";
         const f = e.features[0];
+        // La capa de buques solo contiene puntos; cualquier otra geometría no tiene un único ancla.
+        if (f.geometry.type !== "Point") return;
         const props = f.properties as Record<string, unknown>;
-        const coords = (f.geometry as { coordinates: [number, number] }).coordinates;
+        const [longitude, latitude] = f.geometry.coordinates;
         const speed =
           props.speed_knots != null
             ? `${Number(props.speed_knots).toFixed(1)} kn`
             : "N/A";
         const typeLabel = String(props.vessel_type ?? "").replace(/_/g, " ");
         popup
-          .setLngLat(coords)
+          .setLngLat([longitude, latitude])
           .setHTML(
             `<div class="mp-inner">
               <strong class="mp-name">${escapeHtml(String(props.name ?? ""))}</strong>

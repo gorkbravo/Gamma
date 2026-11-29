@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { render } from "svelte/server";
 import { describe, expect, it, vi } from "vitest";
-import type { CopilotSessionDetail, CopilotSessionSummary, CopilotStorageStatus } from "../lib/api/types";
+import type { CopilotBaseDomain, CopilotSessionDetail, CopilotSessionSummary, CopilotStorageStatus } from "../lib/api/types";
 import CopilotView from "./CopilotView.svelte";
 
 function surface() {
@@ -13,7 +13,7 @@ function surface() {
     domainLabel: "Copilot Context",
     guidance: "Grounded only in selected Gamma contexts.",
     placeholder: "Ask for a grounded synthesis.",
-    selectedScopeDomains: ["equity_research", "macro"] as const,
+    selectedScopeDomains: ["equity_research", "macro"] satisfies CopilotBaseDomain[],
     selectionMessage: "2 Gamma contexts selected.",
     scopeOptions: [],
     thread: null
@@ -69,7 +69,6 @@ function baseProps(overrides: Record<string, unknown> = {}) {
     synthesisSurface: surface(),
     sessions: [],
     activeSession: null,
-    actionDefinitions: [],
     researchPlan: null,
     operatorPlan: null,
     operatorResult: null,
@@ -155,7 +154,6 @@ describe("CopilotView", () => {
         },
         sessions: [],
         activeSession: null,
-        actionDefinitions: [],
         researchPlan: null,
         operatorPlan: null,
         operatorResult: null,

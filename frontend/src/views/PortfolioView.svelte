@@ -3,6 +3,7 @@
   import AllocationDonut from "../components/AllocationDonut.svelte";
   import DiagnosticsPanel, { type DiagnosticsEntry } from "../components/DiagnosticsPanel.svelte";
   import TimeSeriesChart, { type ChartSeries } from "../components/TimeSeriesChart.svelte";
+  import { chartTimeFromTimestamp } from "../lib/chart-data";
   import { flashOnChange } from "../lib/flash";
   import type {
     DiagnosticsResponse,
@@ -450,7 +451,7 @@
           color: "var(--chart-primary)",
           type: "line",
           data: historyPoints.map((point) => ({
-            time: Math.floor(new Date(point.timestamp).getTime() / 1000),
+            time: chartTimeFromTimestamp(point.timestamp),
             value: point.portfolio_value
           }))
         }
@@ -470,7 +471,7 @@
           data: growthPoints.map((point) => {
             peak = Math.max(peak, point.value);
             return {
-              time: Math.floor(new Date(point.timestamp).getTime() / 1000),
+              time: chartTimeFromTimestamp(point.timestamp),
               value: peak > 0 ? point.value / peak - 1 : 0
             };
           })
@@ -484,7 +485,7 @@
         color: "var(--chart-primary)",
         type: "area",
         data: growthPoints.map((point) => ({
-          time: Math.floor(new Date(point.timestamp).getTime() / 1000),
+          time: chartTimeFromTimestamp(point.timestamp),
           value: point.value
         }))
       }
@@ -499,7 +500,7 @@
         color: "var(--chart-secondary)",
         type: "line",
         data: performance.benchmark_points.map((point) => ({
-          time: Math.floor(new Date(point.timestamp).getTime() / 1000),
+          time: chartTimeFromTimestamp(point.timestamp),
           value: point.value
         }))
       });
