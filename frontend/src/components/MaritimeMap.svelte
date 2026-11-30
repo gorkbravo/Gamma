@@ -1,9 +1,14 @@
 <script lang="ts">
   import { onMount, onDestroy } from "svelte";
-  import maplibregl from "maplibre-gl";
-  // maplibre-gl no reexporta los tipos de expresión; vienen de su propia especificación de estilos
-  // (dependencia de maplibre-gl). Importación solo de tipos: no añade nada al bundle.
-  import type { ExpressionSpecification } from "@maplibre/maplibre-gl-style-spec";
+  // maplibre-gl 6 solo se publica como ESM y ya no tiene exportación por defecto.
+  import * as maplibregl from "maplibre-gl";
+  // Con un bundler, maplibre-gl 6 no puede deducir la URL de su worker a partir de import.meta.url
+  // (apunta al bundle de dependencias de Vite): Vite empaqueta el worker aparte y la URL se
+  // registra con setWorkerUrl antes de crear el mapa (guía de instalación oficial para Vite).
+  import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
+  // maplibre-gl 6 reexporta los tipos de su especificación de estilos, así que no hace falta
+  // importar la dependencia transitiva @maplibre/maplibre-gl-style-spec. Solo tipos: no añade nada al bundle.
+  import type { AllLayoutProperties, AllPaintProperties, ExpressionSpecification } from "maplibre-gl";
   import "maplibre-gl/dist/maplibre-gl.css";
   import { WS_BASE, sessionWebSocketProtocols } from "../lib/api/client";
   import { apiInstantDate } from "../lib/time";
@@ -47,6 +52,11 @@
     | { kind: "vessel"; id: string }
     | { kind: "event"; id: string }
     | null;
+  /** Tupla [capa, propiedad de pintura, valor] cuyo valor queda tipado según la propiedad.
+      `-?` porque las claves de AllPaintProperties son opcionales y si no la unión incluiría undefined. */
+  type PaintUpdate = {
+    [K in keyof AllPaintProperties]-?: [layerId: string, property: K, value: AllPaintProperties[K]];
+  }[keyof AllPaintProperties];
 
   /* MapLibre paint properties need literal colours, so the tokens are read
      from the document rather than copied into this file by hand, and read
@@ -377,19 +387,21 @@
     }
   }
 
-  function setLayout(layerId: string, property: string, value: unknown) {
+  // maplibre-gl 6 tipa setLayoutProperty/setPaintProperty por propiedad: el valor debe
+  // corresponder al nombre de la propiedad, así que los envoltorios son genéricos.
+  function setLayout<K extends keyof AllLayoutProperties>(layerId: string, property: K, value: AllLayoutProperties[K]) {
     if (!map || !map.getLayer(layerId)) return;
     try {
-      map.setLayoutProperty(layerId, property, value as never);
+      map.setLayoutProperty(layerId, property, value);
     } catch {
       // ignore
     }
   }
 
-  function setPaint(layerId: string, property: string, value: unknown) {
+  function setPaint<K extends keyof AllPaintProperties>(layerId: string, property: K, value: AllPaintProperties[K]) {
     if (!map || !map.getLayer(layerId)) return;
     try {
-      map.setPaintProperty(layerId, property, value as never);
+      map.setPaintProperty(layerId, property, value);
     } catch {
       // Some properties only apply to specific layer types.
     }
@@ -830,6 +842,8 @@
   }
 
   onMount(() => {
+    // Idempotente: solo fija la URL que usará el pool de workers al crearse con el primer mapa.
+    maplibregl.setWorkerUrl(maplibreWorkerUrl);
     map = new maplibregl.Map({
       container,
       style: "https://basemaps.cartocdn.com/gl/dark-matter-nolabels-gl-style/style.json",
@@ -1284,7 +1298,7 @@
   function applyThemeColors() {
     if (!map || !map.isStyleLoaded()) return;
     recolorBaseMap();
-    const paints: Array<[string, string, unknown]> = [
+    const paints: PaintUpdate[] = [
       ["shipping-lanes-aura", "line-color", LANE],
       ["shipping-lanes-glow", "line-color", LANE],
       ["shipping-lanes-body", "line-color", LANE],
@@ -2286,6 +2300,11 @@
     box-shadow: var(--overlay-shadow) !important;
     padding: 0 !important;
     font-family: var(--font-num) !important;
+    /* Los popups son solo informativos (sin cierre ni enlaces). Sin punta, su borde inferior
+       cae justo en el cursor, y maplibre-gl 6 recoloca el popup en cada `idle`: si el contenido
+       capturase el puntero, el canvas recibiría `mouseout`, se dispararía `mouseleave` y el
+       popup se cerraría nada más abrirse. Así el puntero sigue llegando al mapa. */
+    pointer-events: none !important;
   }
 
   :global(.maplibregl-popup-tip) {

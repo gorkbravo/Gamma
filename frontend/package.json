@@ -39,6 +39,6 @@
     "codemirror": "^6.0.2",
     "hls.js": "^1.6.16",
     "lightweight-charts": "^5.1.0",
-    "maplibre-gl": "^5.23.0"
+    "maplibre-gl": "^6.20.0"
   }
 }
