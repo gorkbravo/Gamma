@@ -684,6 +684,23 @@ EVENT_STUDY_LOOKBACK_DAYS = 120
 EVENT_STUDY_RECENT_LIMIT = 4
 EVENT_STUDY_UPCOMING_LIMIT = 6
 POLICY_MEETING_PATH_LIMIT = 4
+# Escalera de reuniones (GUA-20261105-6): el rendimiento del instrumento de referencia se
+# interpreta como el tipo oficial medio esperado durante su plazo, así que la diferencia se
+# reparte entre todas las reuniones que caben en ese plazo, no solo entre las próximas.
+POLICY_LADDER_FRONT_TENORS: dict[str, tuple[int, str]] = {
+    "us-2y-yield": (730, "2Y"),
+    "eu-3m-rate": (91, "3M"),
+}
+# La Fed y el BCE celebran ocho reuniones de política monetaria al año; se usa esa cadencia
+# para las reuniones que el calendario oficial todavía no ha publicado.
+POLICY_LADDER_MEETINGS_PER_YEAR = 8
+# Si las reuniones caen tan al final del plazo que apenas pesan en la media, el movimiento
+# por reunión se dispara: por debajo de este peso la escalera se retiene con su motivo.
+POLICY_LADDER_MIN_WEIGHT = 0.25
+# Los eventos de la instantánea se cortan en 12; la escalera necesita el calendario completo.
+POLICY_LADDER_CALENDAR_LIMIT = 200
+# Las reuniones de dos días del BCE aparecen como "Day 1" y "Day 2": es una sola decisión.
+POLICY_LADDER_SAME_MEETING_DAYS = 2
 COHERENCE_SIGNAL_THRESHOLD = 0.2
 COHERENCE_PROGRESS_THRESHOLD = 0.6
 EVENT_WINDOW_DAYS = {
@@ -2272,11 +2289,55 @@ class MacroService:
         )
         return headline, summary, path_metrics, research_focus, alignment_label, alignment_summary
 
+    def _load_policy_calendar(self, *, region: str, as_of: datetime) -> list[MacroEventRecord]:
+        """Calendario completo de reuniones de política monetaria posteriores a ``as_of``.
+
+        La instantánea corta los eventos en 12 y, con IPC, empleo y PIB por medio, solo deja
+        ver dos o tres reuniones; la escalera necesita todas las del plazo del instrumento.
+        Se lee la misma caché del calendario oficial, sin forzar otra descarga.
+        """
+        result = self._load_events(
+            region=self._normalize_region(region),
+            as_of=as_of,
+            force_refresh=False,
+            limit=POLICY_LADDER_CALENDAR_LIMIT,
+        )
+        return [event for event in result.events if event.category == "policy"]
+
+    @staticmethod
+    def _policy_decisions(events: list[MacroEventRecord], *, as_of: datetime) -> list[MacroEventRecord]:
+        """Una fila por decisión: las reuniones de dos días se quedan con su último día."""
+        ordered = sorted(
+            (
+                event
+                for event in events
+                if event.category == "policy" and (_utc_naive_timestamp(event.scheduled_at) or as_of) > as_of
+            ),
+            key=lambda event: _utc_naive_timestamp(event.scheduled_at) or as_of,
+        )
+        decisions: list[MacroEventRecord] = []
+        # Se mide desde el primer día de la reunión, no desde la última fecha aceptada: así
+        # una cadena de fechas cercanas no se funde en una sola decisión.
+        meeting_start: datetime | None = None
+        for event in ordered:
+            current_at = _utc_naive_timestamp(event.scheduled_at) or as_of
+            if (
+                decisions
+                and meeting_start is not None
+                and current_at - meeting_start <= timedelta(days=POLICY_LADDER_SAME_MEETING_DAYS)
+            ):
+                decisions[-1] = event
+                continue
+            decisions.append(event)
+            meeting_start = current_at
+        return decisions
+
     def _build_policy_meeting_path(
         self,
         *,
         histories: dict[str, MacroSeriesHistory],
-        events: list[MacroEventRecord],
+        calendar: list[MacroEventRecord],
+        as_of: datetime,
         timeframe: str,
         policy_id: str,
         front_id: str,
@@ -2284,27 +2345,118 @@ class MacroService:
         front_label: str,
         alignment_label: str | None,
     ) -> MacroPolicyMeetingPathSummary | None:
+        """Escalera de reuniones coherente con el plazo del instrumento de referencia.
+
+        El rendimiento del instrumento (Treasury a 2 años en EE. UU., tipo a 3 meses en la
+        zona euro) se toma como el tipo oficial medio esperado durante su plazo H. Se supone
+        un mismo movimiento ``d`` en cada reunión dentro de H y que cada movimiento dura hasta
+        el final del plazo, de modo que
+
+            media - tipo actual = d * suma_k (1 - t_k / H)
+
+        y ``d`` es la diferencia dividida por ese peso. Las reuniones posteriores al último
+        calendario publicado se suponen a ocho por año. Antes se repartía toda la diferencia
+        entre las próximas dos a cuatro reuniones visibles (GUA-20261105-6), lo que atribuía
+        a enero un movimiento que el mercado espera repartido en dos años.
+        """
+        tenor = POLICY_LADDER_FRONT_TENORS.get(front_id)
         policy_history = histories.get(policy_id)
         front_history = histories.get(front_id)
-        if policy_history is None or front_history is None:
+        if tenor is None or policy_history is None or front_history is None:
             return None
+        tenor_days, tenor_label = tenor
         policy_metric = self._metric_from_history(policy_history, timeframe=timeframe)
         front_metric = self._metric_from_history(front_history, timeframe=timeframe)
         if policy_metric.value is None or front_metric.value is None:
             return None
-        policy_events = [event for event in events if event.category == "policy"][:POLICY_MEETING_PATH_LIMIT]
-        if not policy_events:
+        decisions = self._policy_decisions(calendar, as_of=as_of)
+        if not decisions:
+            # Sin calendario oficial no hay reuniones que escalonar.
             return None
-        meeting_count = len(policy_events)
+
         total_gap_bps = (front_metric.value - policy_metric.value) * 100.0
-        incremental_bps = total_gap_bps / meeting_count
-        note = (
-            "Meeting ladder proxy spreads the current front-end minus policy gap evenly across the next scheduled "
-            "policy meetings. It is a transparent research aid, not a futures-implied meeting curve."
+        horizon_end = as_of + timedelta(days=tenor_days)
+        published = [
+            event for event in decisions if (_utc_naive_timestamp(event.scheduled_at) or as_of) <= horizon_end
+        ]
+        meeting_days = [
+            ((_utc_naive_timestamp(event.scheduled_at) or as_of) - as_of).total_seconds() / 86_400.0
+            for event in published
+        ]
+        # Si el último calendario publicado termina antes del plazo, se completan las reuniones
+        # que faltan con la cadencia habitual a partir de la última conocida.
+        last_published_day = ((_utc_naive_timestamp(decisions[-1].scheduled_at) or as_of) - as_of).total_seconds() / 86_400.0
+        spacing_days = 365.25 / POLICY_LADDER_MEETINGS_PER_YEAR
+        assumed_days: list[float] = []
+        next_day = last_published_day + spacing_days
+        while last_published_day <= tenor_days and next_day <= tenor_days:
+            assumed_days.append(next_day)
+            next_day += spacing_days
+        all_days = meeting_days + assumed_days
+        meeting_count = len(all_days)
+        weight = sum(1.0 - day / tenor_days for day in all_days)
+
+        policy_value_display = _format_metric(policy_metric.value, "pct")
+        gap_display = _format_delta(total_gap_bps, "bps")
+        calendar_split = (
+            f"{len(published)} on the published calendar, {len(assumed_days)} assumed at "
+            f"{POLICY_LADDER_MEETINGS_PER_YEAR} a year"
+            if assumed_days
+            else f"all {len(published)} on the published calendar"
         )
+        note = (
+            f"Meeting ladder: the {front_label} yield is read as the average {policy_label} expected over its "
+            f"{tenor_label} tenor. Gamma assumes an equal move at every policy meeting inside that tenor and sizes it so "
+            "the time-weighted average policy rate matches the yield. Meetings beyond the published calendar are "
+            f"assumed at {POLICY_LADDER_MEETINGS_PER_YEAR} a year. Term premium and the {front_label}-versus-overnight "
+            "basis are ignored, so this is a research aid, not a futures- or OIS-implied meeting curve."
+        )
+        retrieved_at = _max_timestamp(
+            [policy_history.retrieved_at, front_history.retrieved_at]
+            + [event.retrieved_at for event in published[:POLICY_MEETING_PATH_LIMIT]],
+        )
+        research_focus = self._policy_meeting_path_research_focus(
+            total_gap_bps=total_gap_bps,
+            front_label=front_label,
+            policy_label=policy_label,
+            alignment_label=alignment_label,
+        )
+
+        if meeting_count == 0 or weight < POLICY_LADDER_MIN_WEIGHT:
+            # Retener con motivo: un movimiento por reunión inflado no es un dato útil.
+            reason = (
+                f"no policy meeting falls inside the {tenor_label} tenor, so the {gap_display} gap reflects basis "
+                "and term premium rather than a priced move"
+                if meeting_count == 0
+                else f"the meetings inside the {tenor_label} tenor fall too close to its end for the "
+                f"{gap_display} gap to pin down a move per meeting"
+            )
+            return MacroPolicyMeetingPathSummary(
+                headline=f"Meeting ladder withheld: {reason}.",
+                summary=(
+                    f"The ladder spreads the {front_label} versus {policy_label} gap across the policy meetings inside "
+                    f"the {tenor_label} tenor of {front_label}; here {reason}."
+                ),
+                window_label=f"{tenor_label} tenor",
+                metrics=[],
+                meetings=[],
+                research_focus=research_focus,
+                source_provider=policy_history.source_provider,
+                retrieved_at=retrieved_at,
+                origin="macro_service.policy_meeting_path",
+                transformation_note=note,
+            )
+
+        move_bps = total_gap_bps / weight
+        # Cuánto cambia el movimiento por reunión si el diferencial o la prima por plazo que se
+        # suponen nulos fueran en realidad de 10 pb: pequeño a 2 años, del orden del propio
+        # movimiento a 3 meses, donde el Euribor ya cotiza unos puntos sobre el €STR.
+        basis_sensitivity_bps = 10.0 / weight
+        horizon_move_bps = move_bps * meeting_count
+        horizon_rate = policy_metric.value + horizon_move_bps / 100.0
         meetings: list[MacroPolicyMeetingPathRow] = []
-        for index, event in enumerate(policy_events, start=1):
-            cumulative_bps = incremental_bps * index
+        for index, event in enumerate(published[:POLICY_MEETING_PATH_LIMIT], start=1):
+            cumulative_bps = move_bps * index
             implied_policy_rate = policy_metric.value + (cumulative_bps / 100.0)
             meetings.append(
                 MacroPolicyMeetingPathRow(
@@ -2314,8 +2466,8 @@ class MacroService:
                     meeting_index=index,
                     implied_policy_rate=implied_policy_rate,
                     implied_policy_rate_display=_format_metric(implied_policy_rate, "pct"),
-                    incremental_change_bps=incremental_bps,
-                    incremental_change_display=_format_delta(incremental_bps, "bps"),
+                    incremental_change_bps=move_bps,
+                    incremental_change_display=_format_delta(move_bps, "bps"),
                     cumulative_change_bps=cumulative_bps,
                     cumulative_change_display=_format_delta(cumulative_bps, "bps"),
                     source_provider=policy_history.source_provider,
@@ -2326,76 +2478,57 @@ class MacroService:
                     transformation_note=note,
                 )
             )
-        terminal_rate = meetings[-1].implied_policy_rate if meetings else None
+
+        def _ladder_metric(metric_key: str, label: str, value: float, display_value: str, unit: str | None) -> MacroMetricRecord:
+            return MacroMetricRecord(
+                metric_id=f"{policy_id}:{front_id}:{metric_key}",
+                label=label,
+                value=value,
+                display_value=display_value,
+                unit=unit,
+                source_provider=policy_history.source_provider,
+                retrieved_at=policy_history.retrieved_at,
+                origin="macro_service.policy_meeting_path_metric",
+                transformation_note=note,
+            )
+
+        # Los identificadores se mantienen para no romper referencias; cambian etiqueta y medida.
         metrics = [
-            MacroMetricRecord(
-                metric_id=f"{policy_id}:{front_id}:meeting_count",
-                label="Meetings",
-                value=float(meeting_count),
-                display_value=str(meeting_count),
-                unit=None,
-                source_provider=policy_history.source_provider,
-                retrieved_at=policy_history.retrieved_at,
-                origin="macro_service.policy_meeting_path_metric",
-                transformation_note=note,
+            _ladder_metric("meeting_count", f"Meetings to {tenor_label}", float(meeting_count), str(meeting_count), None),
+            _ladder_metric("avg_move", "Move / meeting", move_bps, _format_delta(move_bps, "bps"), "bps"),
+            _ladder_metric(
+                "basis_sensitivity",
+                "Per 10 bps basis",
+                basis_sensitivity_bps,
+                f"±{basis_sensitivity_bps:.0f} bps",
+                "bps",
             ),
-            MacroMetricRecord(
-                metric_id=f"{policy_id}:{front_id}:cumulative_move",
-                label="Cum. move",
-                value=total_gap_bps,
-                display_value=_format_delta(total_gap_bps, "bps"),
-                unit="bps",
-                source_provider=policy_history.source_provider,
-                retrieved_at=policy_history.retrieved_at,
-                origin="macro_service.policy_meeting_path_metric",
-                transformation_note=note,
-            ),
-            MacroMetricRecord(
-                metric_id=f"{policy_id}:{front_id}:avg_move",
-                label="Avg / meeting",
-                value=incremental_bps,
-                display_value=_format_delta(incremental_bps, "bps"),
-                unit="bps",
-                source_provider=policy_history.source_provider,
-                retrieved_at=policy_history.retrieved_at,
-                origin="macro_service.policy_meeting_path_metric",
-                transformation_note=note,
-            ),
-            MacroMetricRecord(
-                metric_id=f"{policy_id}:{front_id}:terminal_rate",
-                label="Terminal proxy",
-                value=terminal_rate,
-                display_value=_format_metric(terminal_rate, "pct"),
-                unit="pct",
-                source_provider=policy_history.source_provider,
-                retrieved_at=policy_history.retrieved_at,
-                origin="macro_service.policy_meeting_path_metric",
-                transformation_note=note,
-            ),
+            _ladder_metric("terminal_rate", f"Rate at {tenor_label}", horizon_rate, _format_metric(horizon_rate, "pct"), "pct"),
         ]
-        if total_gap_bps <= -25.0:
-            headline = f"Next {meeting_count} meetings spread an easing ladder toward {metrics[-1].display_value}."
-        elif total_gap_bps >= 25.0:
-            headline = f"Next {meeting_count} meetings spread a tightening ladder toward {metrics[-1].display_value}."
+        # Misma banda de ±25 pb que el Path Proxy: dentro de ella el titular no anuncia un
+        # movimiento que el bloque de al lado lee como mantenimiento.
+        if total_gap_bps <= -25.0 or total_gap_bps >= 25.0:
+            stance_label = "Easing" if total_gap_bps < 0 else "Tightening"
+            headline = (
+                f"{stance_label} ladder: {_format_delta(move_bps, 'bps')} a meeting across {meeting_count} meetings "
+                f"to the {tenor_label} tenor."
+            )
         else:
-            headline = f"Next {meeting_count} meetings keep policy near {metrics[-1].display_value} if the hold proxy persists."
+            headline = f"Hold ladder: the {gap_display} gap is inside the ±25 bps hold band."
         summary = (
-            f"The ladder spreads the current {front_label} versus {policy_label} gap evenly across the next "
-            f"{meeting_count} scheduled policy meetings. Use it to judge whether current front-end pricing implies "
-            "a gradual easing, hold, or tightening path."
+            f"{front_label} sits {gap_display} from {policy_label} ({policy_value_display}). Read as the average policy "
+            f"rate over its {tenor_label} tenor, that gap needs an equal move of {_format_delta(move_bps, 'bps')} at each "
+            f"of the {meeting_count} meetings to the {tenor_label} horizon ({calendar_split}). A 10 bps error in the "
+            f"assumed basis or term premium shifts that move by ±{basis_sensitivity_bps:.0f} bps a meeting. The table "
+            "shows the next published meetings."
         )
         return MacroPolicyMeetingPathSummary(
             headline=headline,
             summary=summary,
-            window_label=f"Next {meeting_count} policy meetings",
+            window_label=f"Next {len(meetings)} of {meeting_count} meetings to {tenor_label}",
             metrics=metrics,
             meetings=meetings,
-            research_focus=self._policy_meeting_path_research_focus(
-                total_gap_bps=total_gap_bps,
-                front_label=front_label,
-                policy_label=policy_label,
-                alignment_label=alignment_label,
-            ),
+            research_focus=research_focus,
             source_provider=policy_history.source_provider,
             retrieved_at=_max_timestamp(
                 [metric.retrieved_at for metric in metrics]
@@ -2583,9 +2716,11 @@ class MacroService:
             path_headline=path_headline,
             alignment_label=market_alignment_label,
         )
+        ladder_as_of = now_utc()
         meeting_path = self._build_policy_meeting_path(
             histories=histories,
-            events=events,
+            calendar=self._load_policy_calendar(region=region, as_of=ladder_as_of),
+            as_of=ladder_as_of,
             timeframe=timeframe,
             policy_id=path_config["policy_id"],
             front_id=path_config["front_id"],

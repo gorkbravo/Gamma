@@ -806,10 +806,15 @@ class USMacroEventsAdapter:
         )
 
     def _parse_fomc_page(self, html: str, retrieved_at: datetime) -> list[MacroEventRecord]:
-        section_pattern = re.compile(
-            r'<h4><a id="[^"]+">(?P<year>\d{4}) FOMC Meetings</a></h4>(?P<body>.*?)(?=<div class="panel panel-default"><div class="panel-heading"><h4><a id="|$)',
-            re.IGNORECASE | re.DOTALL,
+        # Cada año va desde su cabecera hasta la siguiente. Antes el final de la sección se
+        # buscaba con el marcado exacto del panel siguiente; la página de diciembre de 2026
+        # mete saltos de línea entre esos <div>, el patrón dejó de coincidir y todos los años
+        # (2021-2027) se leían como el primero, con reuniones de diciembre inventadas.
+        heading_pattern = re.compile(
+            r'<h4>\s*<a id="[^"]*">\s*(?P<year>\d{4}) FOMC Meetings\s*</a>\s*</h4>',
+            re.IGNORECASE,
         )
+        headings = list(heading_pattern.finditer(html))
         # Las reuniones alternas llevan "fomc-meeting--shaded" delante de la clase de mes:
         # se busca la clase en cualquier posición o se pierde la mitad del calendario.
         row_pattern = re.compile(
@@ -818,9 +823,10 @@ class USMacroEventsAdapter:
             re.IGNORECASE | re.DOTALL,
         )
         rows: list[MacroEventRecord] = []
-        for section in section_pattern.finditer(html):
-            year = int(section.group("year"))
-            body = section.group("body")
+        for index, heading in enumerate(headings):
+            year = int(heading.group("year"))
+            section_end = headings[index + 1].start() if index + 1 < len(headings) else len(html)
+            body = html[heading.end():section_end]
             for match in row_pattern.finditer(body):
                 month = _clean_html(match.group("month"))
                 date_text = _clean_html(match.group("date_text"))

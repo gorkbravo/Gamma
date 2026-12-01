@@ -125,7 +125,11 @@
         <span class="tag is-tinted context">{snapshot.rates_policy.meeting_path.window_label}</span>
       </div>
       <p class="section-summary">{snapshot.rates_policy.meeting_path.summary}</p>
-      <MacroMetricRow metrics={snapshot.rates_policy.meeting_path.metrics} compact />
+      {#if snapshot.rates_policy.meeting_path.metrics.length > 0}
+        <MacroMetricRow metrics={snapshot.rates_policy.meeting_path.metrics} compact />
+      {/if}
+      <!-- Una escalera retenida no trae filas: el titular ya explica el motivo. -->
+      {#if snapshot.rates_policy.meeting_path.meetings.length > 0}
       <div class="table-wrap">
         <table class="data-table is-sticky is-relaxed is-body-text">
           <thead>
@@ -150,6 +154,7 @@
           </tbody>
         </table>
       </div>
+      {/if}
       {#if snapshot.rates_policy.meeting_path.research_focus}
         <p class="research-focus">{snapshot.rates_policy.meeting_path.research_focus}</p>
       {/if}

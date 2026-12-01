@@ -395,23 +395,23 @@ describe("MacroView", () => {
             expectation_summary: "Linked policy contracts skew easier while the front-end path proxy is still close to hold. Use the contract set as a challenge case rather than as an implied curve.",
             expectation_caveat: "Prediction-market contracts are mapped by text and topic rather than by exact policy-meeting payoff.",
             meeting_path: {
-              headline: "Next 3 meetings keep policy near 4.35% if the hold proxy persists.",
-              summary: "The ladder spreads the current 2Y Treasury versus Fed Funds gap evenly across the next 3 scheduled policy meetings.",
-              window_label: "Next 3 policy meetings",
+              headline: "Hold ladder: the -15 bps gap is inside the ±25 bps hold band.",
+              summary: "2Y Treasury sits -15 bps from Fed Funds (4.50%). Read as the average policy rate over its 2Y tenor, that gap needs an equal move of -2 bps at each of the 16 meetings to the 2Y horizon (3 on the published calendar, 13 assumed at 8 a year). The table shows the next published meetings.",
+              window_label: "Next 1 of 16 meetings to 2Y",
               metrics: [
                 {
-                  ...makeMetric("meeting-count", "Meetings"),
-                  value: 3,
-                  display_value: "3",
+                  ...makeMetric("meeting-count", "Meetings to 2Y"),
+                  value: 16,
+                  display_value: "16",
                   unit: null,
                   delta_value: null,
                   delta_display: null,
                   series_id: null
                 },
                 {
-                  ...makeMetric("avg-move", "Avg / meeting"),
-                  value: -5,
-                  display_value: "-5 bps",
+                  ...makeMetric("avg-move", "Move / meeting"),
+                  value: -2,
+                  display_value: "-2 bps",
                   unit: "bps",
                   delta_value: null,
                   delta_display: null,
@@ -424,12 +424,12 @@ describe("MacroView", () => {
                   title: "FOMC Meeting (April 29-30)",
                   scheduled_at: "2026-04-29T00:00:00Z",
                   meeting_index: 1,
-                  implied_policy_rate: 4.45,
-                  implied_policy_rate_display: "4.45%",
-                  incremental_change_bps: -5,
-                  incremental_change_display: "-5 bps",
-                  cumulative_change_bps: -5,
-                  cumulative_change_display: "-5 bps",
+                  implied_policy_rate: 4.48,
+                  implied_policy_rate_display: "4.48%",
+                  incremental_change_bps: -2,
+                  incremental_change_display: "-2 bps",
+                  cumulative_change_bps: -2,
+                  cumulative_change_display: "-2 bps",
                   source_provider: "treasury",
                   retrieved_at: "2026-03-20T11:00:00Z",
                   origin: "macro_service.policy_meeting_path",
@@ -468,8 +468,72 @@ describe("MacroView", () => {
     expect(body).toContain("Linked policy contracts skew easier");
     expect(body).toContain("Easier");
     expect(body).toContain("Meeting Ladder");
-    expect(body).toContain("Next 3 policy meetings");
+    expect(body).toContain("Next 1 of 16 meetings to 2Y");
+    expect(body).toContain("Move / meeting");
     expect(body).toContain("FOMC Meeting (April 29-30)");
+  });
+
+  it("states why a withheld meeting ladder has no table instead of rendering an empty one", () => {
+    macroContext.set({
+      mode: "rates_policy",
+      region: "EU",
+      timeframe: "3M",
+      theme: "policy",
+      comparisonRegion: null
+    });
+
+    const withheldHeadline =
+      "Meeting ladder withheld: no policy meeting falls inside the 3M tenor, so the -10 bps gap reflects basis and term premium rather than a priced move.";
+    const { body } = render(MacroView, {
+      props: {
+        snapshot: makeSnapshot({
+          region: "EU",
+          rates_policy: {
+            headline: "ECB and money-market proxies remain the cleanest read on EU macro conditions.",
+            summary: "EU Rates & Policy is intentionally lighter in V1.",
+            policy_metrics: [],
+            curve_nodes: [],
+            real_yield_metrics: [],
+            events: [],
+            linked_markets: [],
+            path_headline: null,
+            path_summary: null,
+            path_metrics: [],
+            path_research_focus: null,
+            meeting_path: {
+              headline: withheldHeadline,
+              summary: "The ladder spreads the 3M rate proxy versus ECB policy proxy gap across the policy meetings inside the 3M tenor of 3M rate proxy.",
+              window_label: "3M tenor",
+              metrics: [],
+              meetings: [],
+              research_focus: null,
+              source_provider: "fred",
+              retrieved_at: "2026-03-20T11:00:00Z",
+              origin: "macro_service.policy_meeting_path",
+              transformation_note: "Meeting ladder."
+            },
+            market_alignment_label: null,
+            market_alignment_summary: null,
+            source_provider: "fred",
+            retrieved_at: "2026-03-20T11:00:00Z",
+            origin: "macro_service.rates_policy",
+            transformation_note: "Rates and policy summary.",
+            comparison_region: null,
+            comparison_summary: null
+          }
+        }),
+        divergences: makeDivergences(),
+        events: makeEvents(),
+        histories: {},
+        loading: false,
+        onLoadWorkspace: vi.fn(),
+        onLoadSeries: vi.fn()
+      }
+    });
+
+    expect(body).toContain("Meeting Ladder");
+    expect(body).toContain(withheldHeadline);
+    expect(body).not.toContain("Implied policy");
   });
 
   it("renders event studies and regime framing in events/regimes mode", () => {

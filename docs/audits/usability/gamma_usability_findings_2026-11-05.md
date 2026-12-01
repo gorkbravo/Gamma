@@ -114,7 +114,8 @@ Thesis 1 as a trade:
    - Status: Open.
 6. **P2 — GUA-20261105-6: the Meeting Ladder spreads the whole 2Y−Fed Funds gap over the next two meetings.** That gives +73 bp by January, against ≈ +25 bp in the contracts and +33 bp in the 3M bill (Thesis 1, steps 1 and 3). The text calls it a proxy, but the table reads as a meeting path.
    - Acceptance: spread the gap over the meetings inside the 2Y horizon, or anchor the near meetings to the 3M bill or futures.
-   - Status: Open.
+   - Root cause: the ladder took its meetings from the snapshot's first 12 calendar events, where data releases left two or three FOMC meetings, and spread the whole gap across them. Found while fixing it on 2026-12-01: the Fed's calendar page now splits each year's panel across lines, so the FOMC parser read 2021-2027 as one year and invented December 2026 meetings (the December meetings of 2025, 2021 and 2024) while losing 2027.
+   - Status: Fixed on 2026-12-01 (first option). The gap is read as the average policy rate over the 2Y tenor and spread over every meeting inside it (17 on 2026-12-01: 9 published, 8 assumed at eight a year), from the full calendar. Two-day ECB meetings count once. The ladder is withheld with a reason when no meeting, or only a late one, falls inside the tenor, and a `Per 10 bps basis` metric shows how sensitive the step is to the assumed zero basis. The FOMC parser now splits the page by year headings. Live result: +81 bps of 2Y−Fed Funds gives +9 bps a meeting, +9 bps by the December 2026 FOMC and +19 bps by January 2027, where the old ladder showed +20 bps a meeting on invented December dates. Method and limits: [`macro_policy_path_depth.md`](../../macro_policy_path_depth.md). The ladder still cannot front-load a path, so it stays below the contracts for the nearest meeting.
 7. **P2 — GUA-20261105-7: Copilot's Sitrep context seems to omit the Rates table** (Thesis 1, step 9). Run 3 reported: "The user's 3M bill quote is not reproduced in the supplied SITREP summary or its available drilldown." The context payload itself was not inspected. Status: Open.
 8. **P2 visual — GUA-20261105-8: the Commodities momentum/roll scatter stretched a 360×110 viewBox** (distorted labels, clipped y title; also on main). Status: Fixed in `499642c`.
 9. **P2 visual — GUA-20261105-9: three Sitrep empty states were still in capitals.** Status: Fixed in `0697257`.
@@ -180,7 +181,7 @@ Thesis 1 as a trade:
 **P2**
 4. **GUA-20261105-4** — wallet summary 410 → unavailable with a warning. Status: Fixed (`5f01681`, Data API v2).
 5. **GUA-20261105-5** — contract detail refresh. Status: Open.
-6. **GUA-20261105-6** — ladder methodology. Status: Open.
+6. **GUA-20261105-6** — ladder methodology. Status: Fixed on 2026-12-01 (tenor-consistent ladder from the full calendar; FOMC parser fixed for the new page markup).
 7. **GUA-20261105-7** — the Rates table in Copilot's Sitrep context. Status: Open.
 8. **GUA-20261105-8 to -11** — visual and state fixes. Status: Fixed (`499642c`, `0697257`, `e70d6e4`, `d296f6f`). Open for gamma-ui: whole-row tones in Risk's simple tables; the overlapping MC VaR and ES labels.
 

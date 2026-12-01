@@ -54,6 +54,8 @@ This means `Rates & Policy` now answers two separate but related questions:
 ## Current Limitations
 
 - The meeting ladder is still a deterministic proxy built from the current front-end gap, not an implied OIS/futures curve.
+- The ladder assumes an equal move at every meeting inside the front-end tenor, so it cannot show a front-loaded path. On 2026-12-01 it priced about +9 bps for the December 2026 FOMC, while the linked contracts in the 2026-11-05 audit implied about +20 bps for December.
+- It assumes zero term premium and zero basis between the front-end instrument and the overnight policy rate. The `Per 10 bps basis` metric states how far a 10 bps error moves the per-meeting estimate: about ±1 bps on the US 2Y tenor, about ±9 bps on the EU 3M tenor, where Euribor normally trades a few basis points over €STR.
 - Linked policy contracts are categorized heuristically from public titles and topics; they are a qualitative overlay, not meeting-specific pricing.
 - EU coverage remains lighter than US coverage and currently depends on available public policy-calendar coverage.
 - This layer should be interpreted together with the broader Macro coherence and event-study outputs, not as a standalone policy model.
@@ -66,21 +68,24 @@ This means `Rates & Policy` now answers two separate but related questions:
 - Front-end rate series already used by `Rates & Policy`
 - Upcoming policy meetings already exposed by the macro events adapter
 
-### Derivation
+### Derivation (tenor-consistent, since 2026-12-01)
 
-1. Compute the existing `front rate minus policy rate` gap in basis points.
-2. Select the next N policy meetings in the active region.
-   - First pass target: up to 4 meetings.
-3. Spread the current total gap evenly across those meetings.
-4. For each meeting:
-   - incremental move = total gap / meeting count
-   - cumulative move = incremental move * meeting index
-   - implied policy rate = current policy rate + cumulative move
+The first pass spread the whole gap evenly across the next two to four meetings that happened to be visible in the snapshot's first 12 calendar events. With CPI, jobs and GDP releases in between, that was often two FOMC meetings, so a 2Y-versus-Fed-Funds gap of +73 bps was placed entirely on December and January (GUA-20261105-6). A 2Y yield describes the average policy rate over two years, not over two meetings.
+
+1. Read the front-end yield as the average policy rate expected over its tenor `H`: 730 days for the US 2Y Treasury, 91 days for the EU 3M rate.
+2. Compute the gap `G = front yield - current policy rate` in basis points.
+3. Collect every policy decision inside `(now, now + H]` from the full official calendar, not the snapshot's first 12 events. Two-day ECB meetings (Day 1 and Day 2) count as one decision, dated on the last day. If the published calendar ends before `H`, assume further meetings at eight a year after the last published one. The summary states how many were published and how many were assumed.
+4. Assume an equal move `d` at each of those `M` meetings, each held until the end of the tenor. For meeting times `t_k`, the average policy rate over the tenor is the current rate plus `d * W`, where `W = sum_k (1 - t_k / H)`. Setting that equal to the front yield gives `d = G / W`.
+5. Rows show the next published meetings, at most four: step `d`, cumulative `k * d`, implied rate `current + k * d`.
+6. Metrics: `Meetings to {tenor}` (`M`), `Move / meeting` (`d`), `Per 10 bps basis` (`10 / W`, the shift in `d` from a 10 bps error in the assumed zero basis or term premium) and `Rate at {tenor}` (`current + M * d`).
+7. Withhold the ladder with a stated reason when no meeting falls inside the tenor, or when `W < 0.25`, which happens when the only meetings sit at the very end of the tenor and `d` would be many times the gap.
+8. Inside the ±25 bps band that the Path Proxy reads as a hold, the headline says so instead of naming a direction.
 
 ### Why this method
 
 - It uses existing normalized inputs.
 - It is deterministic and easy to explain.
+- It is consistent with what the front-end instrument measures: a tenor-long average, so a 2Y gap is spread over about 16 meetings, not over the next two.
 - It creates explicit policy-path depth without pretending to have a true derivatives curve.
 - It preserves Gamma's current roadmap bias toward reusable analytics and provenance-aware transformations.
 
@@ -137,6 +142,10 @@ Backend:
 - ladder metrics are populated
 - meeting rows are ordered and cumulative values step correctly
 - API serializes the new structure
+- the gap is spread over every meeting inside the tenor, including assumed ones, when only two meetings are among the snapshot's 12 events (expected values computed independently)
+- two-day ECB meetings collapse into one decision, and nearby dates do not chain into one
+- the ladder is withheld with a reason when no meeting, or only a late one, falls inside the tenor
+- the FOMC parser keeps each year when the Fed's page splits panels across lines and lists past years between the current and next year
 
 Frontend:
 

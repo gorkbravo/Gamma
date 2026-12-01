@@ -682,6 +682,48 @@ def test_fomc_meeting_stays_upcoming_until_its_decision(tmp_path):
     assert rows[0].scheduled_at > first_day_afternoon
 
 
+def test_fomc_parser_keeps_each_year_when_panels_are_split_across_lines(tmp_path):
+    """Página en vivo del 2026-12-01: saltos de línea entre los <div> del panel y los años
+    pasados entre 2026 y 2027. El parser anterior leía todo como 2026 e inventaba reuniones
+    del 10, 15 y 18 de diciembre de 2026 (las de 2025, 2021 y 2024) y perdía 2027."""
+
+    def section(anchor: str, year: int, meetings: list[tuple[str, str]]) -> str:
+        rows = "".join(
+            f"""
+        <div class="row fomc-meeting" ">
+            <div class="fomc-meeting__month col-xs-5 col-sm-3 col-md-2"><strong>{month}</strong></div>
+            <div class="fomc-meeting__date col-xs-4 col-sm-9 col-md-10 col-lg-1">{dates}</div>
+        </div>"""
+            for month, dates in meetings
+        )
+        return f"""
+<div class="panel panel-default">
+    <div class="panel-heading"><h4><a id="{anchor}">{year} FOMC Meetings</a></h4></div>
+    {rows}
+</div>"""
+
+    html = (
+        '<p>Future Year: <a href="#45694">2027</a></p>'
+        + section("42828", 2026, [("October", "27-28"), ("December", "8-9*")])
+        + section("42827", 2025, [("December", "9-10*")])
+        + section("27443", 2021, [("December", "14-15*")])
+        + section("45694", 2027, [("January", "26-27"), ("March", "16-17*")])
+    )
+    adapter = USMacroEventsAdapter(CacheService(base_dir=tmp_path / "cache"))
+
+    rows = adapter._parse_fomc_page(html, MACRO_CALENDAR_CAPTURED_AT)
+
+    assert [row.event_id for row in rows] == [
+        "fomc:2026-10-27",
+        "fomc:2026-12-08",
+        "fomc:2025-12-09",
+        "fomc:2021-12-14",
+        "fomc:2027-01-26",
+        "fomc:2027-03-16",
+    ]
+    assert rows[1].title == "FOMC Meeting (December 8-9, SEP)"
+
+
 def test_fomc_parser_handles_two_month_meetings_and_skips_notation_votes(tmp_path):
     html = """
     <div class="panel panel-default"><div class="panel-heading"><h4><a id="1">2024 FOMC Meetings</a></h4></div>
@@ -1140,15 +1182,207 @@ def test_macro_service_builds_meeting_ladder_proxy(monkeypatch):
     assert snapshot.rates_policy.meeting_path is not None
     ladder = snapshot.rates_policy.meeting_path
 
-    assert ladder.window_label == "Next 3 policy meetings"
+    # Fed Funds 4.50% y Treasury 2Y 4.35%: -15 pb repartidos en las 16 reuniones del plazo de
+    # 2 años (3 publicadas en el fixture, 13 supuestas a ocho por año). El peso temporal es
+    # 7.6305, así que cada reunión aporta -1.97 pb (cálculo independiente en la revisión).
+    assert ladder.window_label == "Next 3 of 16 meetings to 2Y"
     assert [meeting.meeting_id for meeting in ladder.meetings] == [
         "fomc:2026-04-29",
         "fomc:2026-06-17",
         "fomc:2026-07-29",
     ]
-    assert [meeting.incremental_change_display for meeting in ladder.meetings] == ["-5 bps", "-5 bps", "-5 bps"]
-    assert [meeting.cumulative_change_display for meeting in ladder.meetings] == ["-5 bps", "-10 bps", "-15 bps"]
-    assert ladder.meetings[-1].implied_policy_rate_display == "4.35%"
+    assert [meeting.incremental_change_display for meeting in ladder.meetings] == ["-2 bps", "-2 bps", "-2 bps"]
+    assert [meeting.cumulative_change_display for meeting in ladder.meetings] == ["-2 bps", "-4 bps", "-6 bps"]
+    assert ladder.meetings[-1].implied_policy_rate_display == "4.44%"
+    assert [(metric.label, metric.display_value) for metric in ladder.metrics] == [
+        ("Meetings to 2Y", "16"),
+        ("Move / meeting", "-2 bps"),
+        ("Per 10 bps basis", "±1 bps"),
+        ("Rate at 2Y", "4.19%"),
+    ]
+    # -15 pb está dentro de la banda de mantenimiento del Path Proxy.
+    assert ladder.headline == "Hold ladder: the -15 bps gap is inside the ±25 bps hold band."
+    assert "13 assumed at 8 a year" in ladder.summary
+
+
+def _policy_event(event_id: str, scheduled_at: datetime, title: str = "FOMC Meeting", *, region: str = "US") -> MacroEventRecord:
+    return MacroEventRecord(
+        event_id=event_id,
+        title=title,
+        category="policy",
+        region=region,
+        scheduled_at=scheduled_at,
+        relative_label=None,
+        importance="high",
+        source_provider="federalreserve" if region == "US" else "ecb",
+        retrieved_at=EVENTS_RETRIEVED_AT,
+        origin="test.policy_calendar",
+    )
+
+
+@dataclass
+class _CrowdedCalendarEventsAdapter:
+    """Calendario como el real: los datos de IPC, empleo y PIB llenan los 12 primeros eventos."""
+
+    def list_events(
+        self,
+        *,
+        region: str,
+        as_of: datetime,
+        force_refresh: bool = False,
+        limit: int = 12,
+    ) -> list[MacroEventRecord]:
+        del region, force_refresh
+        fomc_dates = [
+            datetime(2026, 4, 29, 18), datetime(2026, 6, 17, 18), datetime(2026, 7, 29, 18),
+            datetime(2026, 9, 16, 18), datetime(2026, 10, 28, 18), datetime(2026, 12, 9, 19),
+            datetime(2027, 1, 27, 19), datetime(2027, 3, 17, 18), datetime(2027, 4, 28, 18),
+            datetime(2027, 6, 9, 18), datetime(2027, 7, 28, 18), datetime(2027, 9, 22, 18),
+            datetime(2027, 10, 27, 18), datetime(2027, 12, 8, 19),
+        ]
+        rows = [_policy_event(f"fomc:{when.date().isoformat()}", when) for when in fomc_dates]
+        for offset in range(10):
+            when = datetime(2026, 3, 24, 12) + timedelta(days=7 * offset)
+            rows.append(
+                MacroEventRecord(
+                    event_id=f"bls:release:{when.date().isoformat()}",
+                    title="Data release",
+                    category="inflation",
+                    region="US",
+                    scheduled_at=when,
+                    relative_label=None,
+                    importance="medium",
+                    source_provider="bls",
+                    retrieved_at=EVENTS_RETRIEVED_AT,
+                    origin="test.data_calendar",
+                )
+            )
+        ordered = sorted((row for row in rows if row.scheduled_at >= as_of), key=lambda row: row.scheduled_at)
+        return ordered[:limit]
+
+
+def test_meeting_ladder_spreads_the_gap_over_the_front_tenor_not_the_visible_meetings(monkeypatch):
+    """GUA-20261105-6: con +73 pb de diferencia y solo dos reuniones entre los 12 eventos
+    visibles, la escalera antigua ponía +73 pb en la segunda reunión. Ahora se reparte en las
+    16 reuniones del plazo de 2 años (14 publicadas, 2 supuestas)."""
+
+    monkeypatch.setattr("src.application.macro_service.now_utc", lambda: NOW)
+    series_map = _build_series_map()
+    series_map["DFF"] = _daily_points([400, 140, 60, 30, 0], [5.10, 4.75, 4.20, 3.90, 3.63], provider_series_id="DFF")
+    series_map["DGS2"] = _daily_points([400, 140, 60, 30, 0], [5.20, 4.90, 4.60, 4.40, 4.36], provider_series_id="DGS2")
+    service = MacroService(
+        fred_adapter=_FakeFredMacroAdapter(series_map),
+        treasury_adapter=_FakeTreasuryCurveAdapter(),
+        events_adapter=_CrowdedCalendarEventsAdapter(),
+        fx_adapter=_FakeFXMacroAdapter(_build_fx_series_map()),
+        prediction_market_service=_FakePredictionMarketService(),
+    )
+
+    snapshot = service.get_snapshot(MacroSnapshotRequest(region="US", timeframe="3M", theme="policy"))
+
+    assert snapshot.rates_policy is not None
+    # Los 12 eventos que recibe la instantánea solo contienen dos reuniones del FOMC.
+    snapshot_events = service.get_events(region="US", force_refresh=False)
+    assert len(snapshot_events) == 12
+    assert len([event for event in snapshot_events if event.category == "policy"]) == 2
+    ladder = snapshot.rates_policy.meeting_path
+    assert ladder is not None
+    assert ladder.window_label == "Next 4 of 16 meetings to 2Y"
+    assert [meeting.cumulative_change_display for meeting in ladder.meetings] == ["+10 bps", "+19 bps", "+29 bps", "+38 bps"]
+    assert [meeting.implied_policy_rate_display for meeting in ladder.meetings] == ["3.73%", "3.82%", "3.92%", "4.01%"]
+    assert ladder.meetings[1].cumulative_change_bps == pytest.approx(19.13, abs=0.01)
+    assert [(metric.label, metric.display_value) for metric in ladder.metrics] == [
+        ("Meetings to 2Y", "16"),
+        ("Move / meeting", "+10 bps"),
+        ("Per 10 bps basis", "±1 bps"),
+        ("Rate at 2Y", "5.16%"),
+    ]
+    assert ladder.metrics[2].value == pytest.approx(10.0 / 7.6326, abs=0.001)
+    assert ladder.headline == "Tightening ladder: +10 bps a meeting across 16 meetings to the 2Y tenor."
+    assert "14 on the published calendar, 2 assumed at 8 a year" in ladder.summary
+    assert "not a futures- or OIS-implied meeting curve" in (ladder.transformation_note or "")
+
+
+def test_policy_decisions_collapse_two_day_ecb_meetings():
+    as_of = datetime(2026, 10, 1, 0, 0, 0)
+    decisions = MacroService._policy_decisions(
+        [
+            _policy_event("ecb:day-1:2026-10-28", datetime(2026, 10, 28), "Monetary policy meeting (Day 1)", region="EU"),
+            _policy_event("ecb:day-2:2026-10-29", datetime(2026, 10, 29, 12, 15), "Monetary policy meeting (Day 2)", region="EU"),
+            _policy_event("ecb:day-1:2026-12-16", datetime(2026, 12, 16), "Monetary policy meeting (Day 1)", region="EU"),
+            _policy_event("ecb:day-2:2026-12-17", datetime(2026, 12, 17, 13, 15), "Monetary policy meeting (Day 2)", region="EU"),
+            _policy_event("ecb:past:2026-09-10", datetime(2026, 9, 10), "Monetary policy meeting", region="EU"),
+        ],
+        as_of=as_of,
+    )
+
+    assert [decision.event_id for decision in decisions] == ["ecb:day-2:2026-10-29", "ecb:day-2:2026-12-17"]
+
+
+def test_policy_decisions_do_not_chain_nearby_dates_into_one_meeting():
+    as_of = datetime(2026, 12, 1, 0, 0, 0)
+    decisions = MacroService._policy_decisions(
+        [
+            _policy_event("a", datetime(2026, 12, 9, 19)),
+            _policy_event("b", datetime(2026, 12, 10, 19)),
+            _policy_event("c", datetime(2026, 12, 12, 19)),
+            _policy_event("d", datetime(2026, 12, 13, 19)),
+        ],
+        as_of=as_of,
+    )
+
+    # "b" es el segundo día de la reunión de "a"; "c" queda a tres días de "a" y abre otra.
+    assert [decision.event_id for decision in decisions] == ["b", "d"]
+
+
+def test_meeting_ladder_is_withheld_without_a_meeting_inside_the_tenor(monkeypatch):
+    monkeypatch.setattr("src.application.macro_service.now_utc", lambda: NOW)
+    service = _build_macro_service()
+    histories = service._load_histories(["eu-policy-rate", "eu-3m-rate"], timeframe="3M", force_refresh=False)
+
+    ladder = service._build_policy_meeting_path(
+        histories=histories,
+        calendar=[_policy_event("ecb:2026-07-20", NOW + timedelta(days=120), region="EU")],
+        as_of=NOW,
+        timeframe="3M",
+        policy_id="eu-policy-rate",
+        front_id="eu-3m-rate",
+        policy_label="ECB policy proxy",
+        front_label="3M rate proxy",
+        alignment_label=None,
+    )
+
+    assert ladder is not None
+    assert ladder.meetings == []
+    assert ladder.metrics == []
+    assert ladder.headline.startswith("Meeting ladder withheld: no policy meeting falls inside the 3M tenor")
+
+
+def test_meeting_ladder_is_withheld_when_meetings_sit_at_the_end_of_the_tenor(monkeypatch):
+    monkeypatch.setattr("src.application.macro_service.now_utc", lambda: NOW)
+    service = _build_macro_service()
+    histories = service._load_histories(["eu-policy-rate", "eu-3m-rate"], timeframe="3M", force_refresh=False)
+
+    # Una sola reunión en el día 85 de un plazo de 91: pesa 0.07 en la media y el movimiento
+    # por reunión saldría unas 15 veces mayor que la diferencia observada.
+    ladder = service._build_policy_meeting_path(
+        histories=histories,
+        calendar=[
+            _policy_event("ecb:near-end", NOW + timedelta(days=85), region="EU"),
+            _policy_event("ecb:after", NOW + timedelta(days=130), region="EU"),
+        ],
+        as_of=NOW,
+        timeframe="3M",
+        policy_id="eu-policy-rate",
+        front_id="eu-3m-rate",
+        policy_label="ECB policy proxy",
+        front_label="3M rate proxy",
+        alignment_label=None,
+    )
+
+    assert ladder is not None
+    assert ladder.meetings == []
+    assert "fall too close to its end" in ladder.headline
 
 
 def test_macro_service_snapshot_normalizes_aware_prediction_market_timestamps(monkeypatch):
