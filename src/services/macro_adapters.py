@@ -63,6 +63,11 @@ _MACRO_CALENDAR_TTL = timedelta(hours=12)
 _MACRO_CALENDAR_FAILURE_BACKOFF = timedelta(minutes=15)
 # Los calendarios se publican con meses de antelación: una copia antigua sigue siendo útil.
 _MACRO_CALENDAR_STALE_LIMIT = timedelta(days=30)
+# Curva del Tesoro: tras un fallo se espera antes de volver a pedir el archivo anual, igual que
+# con los calendarios. Una copia de más de dos semanas ya no describe la curva "actual": mejor
+# una tabla vacía con su aviso que una curva vieja presentada como la última.
+_TREASURY_CURVE_FAILURE_BACKOFF = timedelta(minutes=15)
+_TREASURY_CURVE_STALE_LIMIT = timedelta(days=14)
 
 
 def _calendar_ssl_context() -> ssl.SSLContext:
@@ -150,6 +155,30 @@ class MacroEventsResult:
     @property
     def status(self) -> str:
         return "incomplete" if self.warnings else "ready"
+
+
+@dataclass(frozen=True)
+class TreasuryCurveHistoryResult:
+    """Curva diaria del Tesoro por fecha (naive UTC) y un aviso por cada año sin datos frescos.
+
+    ``retrieved_at`` es None cuando ningún año aportó filas. ``status`` distingue para el
+    registro de uso una carga completa, una parcial o servida desde caché ("incomplete") y
+    una sin datos ("unavailable").
+    """
+
+    rows: dict[datetime, dict[str, float]]
+    retrieved_at: datetime | None
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def status(self) -> str:
+        if not self.rows:
+            return "unavailable"
+        return "incomplete" if self.warnings else "ready"
+
+
+class TreasuryCurveUnavailableError(RuntimeError):
+    """Ningún año pedido aportó filas: ni el archivo oficial ni una copia en caché."""
 
 
 @dataclass(frozen=True)
@@ -528,8 +557,28 @@ class CensusTradePartnerAdapter:
 
 
 class TreasuryCurveAdapter:
+    """Curvas diarias de rendimientos a la par del Tesoro de EE. UU. (nominal y real).
+
+    El 2026-12-01 home.treasury.gov respondía 404 a la consulta documentada
+    ``pages/xml?data=<tipo>&field_tdr_date_value=<año>`` (y a su variante mensual y al CSV
+    ``daily-treasury-rates.csv``). La página oficial TextView lee ahora archivos anuales
+    estáticos, publicados a diario y listados en ``/api/rates/manifest.json``, que conservan el
+    esquema OData de siempre (``NEW_DATE``, ``BC_*``, ``TC_*``): solo cambia la URL.
+
+    Si la descarga de un año falla, se sirve la última copia en caché con un aviso con nombre
+    ("Treasury curve: ..."); sin copia, el año queda vacío con su aviso y nunca se lanza el
+    error a quien pide la curva.
+    """
+
     provider = "treasury"
-    BASE_URL = "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml"
+    ARCHIVE_BASE_URL = (
+        "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives"
+    )
+    # Tipo heredado de la API antigua -> (prefijo del archivo anual, título oficial del conjunto).
+    CURVES = {
+        "daily_treasury_yield_curve": ("par-yield-curve-rates", "Daily Treasury Par Yield Curve Rates"),
+        "daily_treasury_real_yield_curve": ("par-real-yield-curve-rates", "Daily Treasury Par Real Yield Curve Rates"),
+    }
     NOMINAL_FIELDS = {
         "3M": "BC_3MONTH",
         "2Y": "BC_2YEAR",
@@ -549,6 +598,18 @@ class TreasuryCurveAdapter:
         self.cache = cache
         self.fetch_text = fetch_text or default_text_fetcher
 
+    @classmethod
+    def archive_url(cls, curve_kind: str, year: int) -> str:
+        archive_prefix, _label = cls._curve(curve_kind)
+        return f"{cls.ARCHIVE_BASE_URL}/{archive_prefix}-{int(year)}.xml"
+
+    @classmethod
+    def _curve(cls, curve_kind: str) -> tuple[str, str]:
+        curve = cls.CURVES.get(curve_kind)
+        if curve is None:
+            raise ValueError(f"Unsupported Treasury curve kind: {curve_kind!r}")
+        return curve
+
     def get_curve_history(
         self,
         curve_kind: str,
@@ -557,32 +618,142 @@ class TreasuryCurveAdapter:
         ttl: timedelta,
         force_refresh: bool = False,
     ) -> tuple[dict[datetime, dict[str, float]], datetime]:
+        """Contrato antiguo (filas, retrieved_at) para quien no lee avisos (Fundamentals).
+
+        Una copia antigua se devuelve sin más: su ``retrieved_at`` ya la delata. Si ningún año
+        aporta filas se lanza ``TreasuryCurveUnavailableError`` con los avisos como motivo.
+        """
+
+        result = self.load_curve_history(curve_kind, years=years, ttl=ttl, force_refresh=force_refresh)
+        if not result.rows:
+            raise TreasuryCurveUnavailableError(
+                " ".join(result.warnings) or f"Treasury curve: no {self._curve(curve_kind)[1]} rows were requested."
+            )
+        return result.rows, result.retrieved_at
+
+    def load_curve_history(
+        self,
+        curve_kind: str,
+        *,
+        years: list[int],
+        ttl: timedelta,
+        force_refresh: bool = False,
+    ) -> TreasuryCurveHistoryResult:
+        """Une los años pedidos; cada año sin datos frescos deja su propio aviso."""
+
+        _archive_prefix, label = self._curve(curve_kind)
         merged: dict[datetime, dict[str, float]] = {}
-        retrieved_at = datetime.min
+        retrieved_at: datetime | None = None
+        warnings: list[str] = []
         for year in sorted(set(years)):
-            cache_key = self.cache.make_key("macro", "treasury", curve_kind, str(year))
-            cached: Any = None
-            if not force_refresh:
-                cached = self.cache.get_json(cache_key, max_age=ttl)
-            if isinstance(cached, dict) and "payload" in cached and "retrieved_at" in cached:
-                xml_text = str(cached["payload"])
-                cached_at = _parse_datetime(cached["retrieved_at"]) or now_utc()
-            else:
-                url = f"{self.BASE_URL}?data={curve_kind}&field_tdr_date_value={year}"
-                xml_text = self.fetch_text(url)
-                cached_at = now_utc()
-                self.cache.set_json(
-                    cache_key,
-                    {
-                        "retrieved_at": cached_at.isoformat(),
-                        "payload": xml_text,
-                    },
-                )
-            merged.update(self._parse_curve_xml(xml_text, curve_kind))
-            retrieved_at = max(retrieved_at, cached_at)
-        if retrieved_at == datetime.min:
-            retrieved_at = now_utc()
-        return merged, retrieved_at
+            rows, year_retrieved_at, warning = self._load_year(
+                curve_kind, int(year), label=label, ttl=ttl, force_refresh=force_refresh
+            )
+            if warning:
+                warnings.append(warning)
+            if not rows or year_retrieved_at is None:
+                continue
+            merged.update(rows)
+            retrieved_at = year_retrieved_at if retrieved_at is None else max(retrieved_at, year_retrieved_at)
+        return TreasuryCurveHistoryResult(rows=merged, retrieved_at=retrieved_at, warnings=warnings)
+
+    def _load_year(
+        self,
+        curve_kind: str,
+        year: int,
+        *,
+        label: str,
+        ttl: timedelta,
+        force_refresh: bool,
+    ) -> tuple[dict[datetime, dict[str, float]] | None, datetime | None, str | None]:
+        """Devuelve (filas, retrieved_at, aviso) de un año. Sin filas, el aviso explica qué falló."""
+
+        # Misma clave que la consulta retirada: el esquema no cambió y sus copias sirven de respaldo.
+        cache_key = self.cache.make_key("macro", "treasury", curve_kind, str(year))
+        failure_key = self.cache.make_key("macro", "treasury", curve_kind, str(year), "failure")
+        name = f"{label} {year}"
+        if not force_refresh:
+            fresh = self._cached_rows(cache_key, curve_kind, max_age=ttl)
+            if fresh is not None:
+                return fresh[0], fresh[1], None
+            recent_failure = self.cache.get_json(failure_key, max_age=_TREASURY_CURVE_FAILURE_BACKOFF)
+            if isinstance(recent_failure, dict) and recent_failure.get("error"):
+                return self._stale_rows(cache_key, curve_kind, name=name, error=str(recent_failure["error"]))
+        url = self.archive_url(curve_kind, year)
+        host = urlsplit(url).hostname or url
+        try:
+            payload = self.fetch_text(url)
+        except Exception as exc:
+            return self._record_failure(cache_key, failure_key, curve_kind, name=name, url=url, error=_describe_fetch_error(exc, url))
+        try:
+            rows = self._parse_curve_xml(payload, curve_kind)
+        except ET.ParseError as exc:
+            return self._record_failure(
+                cache_key, failure_key, curve_kind, name=name, url=url, error=f"unreadable XML from {host}: {exc}"
+            )
+        if not rows:
+            # Un archivo válido sin filas no sustituye a la copia buena que hubiera en caché.
+            return self._record_failure(
+                cache_key,
+                failure_key,
+                curve_kind,
+                name=name,
+                url=url,
+                error=f"no curve rows in the file from {host}; the official layout may have changed",
+            )
+        retrieved_at = now_utc()
+        self.cache.set_json(cache_key, {"retrieved_at": retrieved_at.isoformat(), "payload": payload})
+        return rows, retrieved_at, None
+
+    def _record_failure(
+        self,
+        cache_key: str,
+        failure_key: str,
+        curve_kind: str,
+        *,
+        name: str,
+        url: str,
+        error: str,
+    ) -> tuple[dict[datetime, dict[str, float]] | None, datetime | None, str]:
+        logger.info("Treasury curve unavailable: curve=%s url=%s error=%s", name, url, error)
+        # Tras un fallo no se vuelve a pedir el archivo durante un rato (salvo force_refresh).
+        self.cache.set_json(failure_key, {"error": error})
+        return self._stale_rows(cache_key, curve_kind, name=name, error=error)
+
+    def _stale_rows(
+        self,
+        cache_key: str,
+        curve_kind: str,
+        *,
+        name: str,
+        error: str,
+    ) -> tuple[dict[datetime, dict[str, float]] | None, datetime | None, str]:
+        stale = self._cached_rows(cache_key, curve_kind, max_age=_TREASURY_CURVE_STALE_LIMIT)
+        if stale is None:
+            return None, None, f"Treasury curve: {name} unavailable ({error})."
+        rows, retrieved_at = stale
+        return (
+            rows,
+            retrieved_at,
+            f"Treasury curve: {name} refresh failed ({error}); showing the copy retrieved {retrieved_at:%Y-%m-%d %H:%M} UTC.",
+        )
+
+    def _cached_rows(
+        self,
+        cache_key: str,
+        curve_kind: str,
+        *,
+        max_age: timedelta,
+    ) -> tuple[dict[datetime, dict[str, float]], datetime] | None:
+        cached = _cached_calendar_payload(self.cache.get_json(cache_key, max_age=max_age))
+        if cached is None:
+            return None
+        payload, retrieved_at = cached
+        try:
+            rows = self._parse_curve_xml(payload, curve_kind)
+        except ET.ParseError:
+            return None
+        return (rows, retrieved_at) if rows else None
 
     def _parse_curve_xml(self, xml_text: str, curve_kind: str) -> dict[datetime, dict[str, float]]:
         root = ET.fromstring(xml_text)
@@ -1200,10 +1371,16 @@ def _cached_calendar_payload(cached: Any) -> tuple[str, datetime] | None:
 
 
 def _describe_calendar_error(exc: Exception, source: _CalendarSource) -> str:
-    host = urlsplit(source.url).hostname or source.url
+    return _describe_fetch_error(exc, source.url, needs_contact=source.needs_contact)
+
+
+def _describe_fetch_error(exc: Exception, url: str, *, needs_contact: bool = False) -> str:
+    """Motivo breve y legible de una descarga fallida (sin la URL completa: basta el host)."""
+
+    host = urlsplit(url).hostname or url
     if isinstance(exc, HTTPError):
         detail = f"HTTP {exc.code} from {host}"
-        if exc.code == 403 and source.needs_contact:
+        if exc.code == 403 and needs_contact:
             detail += "; bls.gov refused the automated request, check the contact name and email in Setup"
         return detail
     reason = getattr(exc, "reason", None)

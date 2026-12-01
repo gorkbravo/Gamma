@@ -24,6 +24,7 @@ from src.models.prediction_markets import (
     PredictionProbabilityPoint,
     WalletSummary,
 )
+from src.services.macro_adapters import TreasuryCurveHistoryResult
 
 OFFLINE_ORIGIN = "tests.offline_fixtures"
 
@@ -173,6 +174,12 @@ class OfflineTreasuryCurveAdapter:
         reference = now or datetime.now(timezone.utc)
         self.now = reference.astimezone(timezone.utc).replace(tzinfo=None, hour=0, minute=0, second=0, microsecond=0)
 
+    def load_curve_history(self, curve_kind: str, *, years: list[int], ttl: timedelta, force_refresh: bool = False):
+        """Mismo contrato que ``TreasuryCurveAdapter.load_curve_history``: filas, hora y avisos."""
+
+        rows, retrieved_at = self.get_curve_history(curve_kind, years=years, ttl=ttl, force_refresh=force_refresh)
+        return TreasuryCurveHistoryResult(rows=rows, retrieved_at=retrieved_at)
+
     def get_curve_history(self, curve_kind: str, *, years: list[int], ttl: timedelta, force_refresh: bool = False):
         del curve_kind, years, ttl, force_refresh
         history: dict[datetime, dict[str, float]] = {}
@@ -215,6 +222,29 @@ def macro_calendar_fixture(url: str) -> str:
     if name is None:
         raise HTTPError(url, 404, "Not Found", hdrs=None, fp=None)
     return (MACRO_CALENDAR_FIXTURES_DIR / name).read_text(encoding="utf-8")
+
+
+# Extractos de los archivos anuales oficiales de la curva del Tesoro tal como se sirvieron el
+# 2026-12-01, cuando la consulta antigua pages/xml?data=... ya respondía 404 (ver la cabecera de
+# cada fichero). Último día publicado: 2026-11-30.
+TREASURY_CURVE_FIXTURES_DIR = Path(__file__).resolve().parent / "fixtures" / "treasury_curves"
+TREASURY_CURVE_CAPTURED_AT = datetime(2026, 12, 1, 20, 0, 0)
+_TREASURY_CURVE_ARCHIVES = (
+    "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives"
+)
+_TREASURY_CURVE_FIXTURES = {
+    f"{_TREASURY_CURVE_ARCHIVES}/par-yield-curve-rates-2026.xml": "par-yield-curve-rates-2026.xml",
+    f"{_TREASURY_CURVE_ARCHIVES}/par-real-yield-curve-rates-2026.xml": "par-real-yield-curve-rates-2026.xml",
+}
+
+
+def treasury_curve_fixture(url: str) -> str:
+    """XML guardado de un archivo anual del Tesoro; una URL desconocida responde 404 como el sitio."""
+
+    name = _TREASURY_CURVE_FIXTURES.get(url)
+    if name is None:
+        raise HTTPError(url, 404, "Not Found", hdrs=None, fp=None)
+    return (TREASURY_CURVE_FIXTURES_DIR / name).read_text(encoding="utf-8")
 
 
 def offline_prediction_adapters(*, now: datetime | None = None) -> dict[str, OfflinePredictionVenueAdapter]:

@@ -1,0 +1,308 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes" ?>
+<!-- Daily Treasury Par Real Yield Curve Rates (2026 annual archive) captured 2026-12-01 from https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives/par-real-yield-curve-rates-2026.xml; excerpt of the official file with its markup kept as served: the feed header plus the complete entries for the first business day of each month and the last five published days (16 of 228 entries). -->
+<feed xml:base="https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml" xmlns:d="http://schemas.microsoft.com/ado/2007/08/dataservices" xmlns:m="http://schemas.microsoft.com/ado/2007/08/dataservices/metadata" xmlns="http://www.w3.org/2005/Atom"> 
+<title type="text">DailyTreasuryRealYieldCurveRateData</title>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve</id>
+  <updated>2026-11-24T08:56:08Z</updated>
+  <link rel="self" title="DailyTreasuryRealYieldCurveRateData" href="DailyTreasuryRealYieldCurveRateData"/>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=140</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=140" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">140</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-01-02T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">1.46</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">1.69</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">1.94</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.39</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">2.63</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=160</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=160" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">160</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-02-02T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">1.31</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">1.64</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">1.94</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.42</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">2.63</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=179</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=179" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">179</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-03-02T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">1.16</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">1.47</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">1.76</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.23</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">2.47</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=201</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=201" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">201</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-04-01T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">1.42</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">1.74</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.02</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.48</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">2.71</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=223</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=223" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">223</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-05-01T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">1.33</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">1.61</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">1.91</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.41</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">2.67</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=243</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=243" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">243</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-06-01T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">1.64</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">1.85</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.07</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.49</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">2.71</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=264</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=264" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">264</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-07-01T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">1.98</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.11</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.25</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.58</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">2.78</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=286</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=286" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">286</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-08-03T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">2.17</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.29</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.43</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.78</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">2.99</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=307</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=307" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">307</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-09-01T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">2.18</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.30</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.44</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.78</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">2.98</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=328</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=328" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">328</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-10-01T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">2.65</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.76</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.88</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">3.16</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">3.31</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=349</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=349" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">349</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-11-02T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">2.31</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.45</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.62</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.91</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">3.06</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=363</id>
+<title type="text"></title>
+<updated>2026-11-24T08:56:08Z</updated>
+<author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=363" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">363</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-11-23T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">2.59</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.68</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.79</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">3.04</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">3.17</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=364</id>
+<title type="text"></title>
+<updated>2026-11-25T20:59:59Z</updated><author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=364" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">364</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-11-24T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">2.575887</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.673911</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.791649</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">3.045547</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">3.185973</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=365</id>
+<title type="text"></title>
+<updated>2026-11-25T20:59:59Z</updated><author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=365" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">365</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-11-25T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">2.520922</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.614534</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.728631</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">2.984679</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">3.128474</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=366</id>
+<title type="text"></title>
+<updated>2026-11-27T19:46:02Z</updated><author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=366" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">366</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-11-27T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">2.583463</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.676792</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.790738</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">3.048348</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">3.192960</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+<entry>
+<id>https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=367</id>
+<title type="text"></title>
+<updated>2026-11-30T21:08:18Z</updated><author><name /></author>
+<link rel="edit" title="DailyTreasuryRealYieldCurveRateDatum" href="/resource-center/data-chart-center/interest-rates/pages/xml-item?data=daily_treasury_real_yield_curve&amp;id=367" />
+<category term="TreasuryDataWarehouseModel.DailyTreasuryRealYieldCurveRateDatum" scheme="http://schemas.microsoft.com/ado/2007/08/dataservices/scheme" />
+<content type="application/xml">
+<m:properties>
+<d:DailyTreasuryRealYieldCurveRateDataId m:type="Edm.Int32">367</d:DailyTreasuryRealYieldCurveRateDataId>
+<d:NEW_DATE m:type="Edm.DateTime">2026-11-30T00:00:00</d:NEW_DATE>
+<d:TC_5YEAR m:type="Edm.Double">2.590845</d:TC_5YEAR>
+<d:TC_7YEAR m:type="Edm.Double">2.676179</d:TC_7YEAR>
+<d:TC_10YEAR m:type="Edm.Double">2.781898</d:TC_10YEAR>
+<d:TC_20YEAR m:type="Edm.Double">3.032561</d:TC_20YEAR>
+<d:TC_30YEAR m:type="Edm.Double">3.175459</d:TC_30YEAR>
+</m:properties>
+</content>
+</entry>
+</feed>

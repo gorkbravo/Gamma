@@ -53,6 +53,9 @@
   $: inflationPanelTitle = region === "EU" ? "Inflation and currency proxy split" : "Breakeven split";
   $: inflationChartEmptyMessage = region === "EU" ? "Loading inflation and FX history." : "Loading real-yield history.";
   $: ratesPolicyGroupedEvents = groupEventsByMonth(snapshot?.rates_policy?.events ?? []);
+  $: curveNodes = snapshot?.rates_policy?.curve_nodes ?? [];
+  // Cada año de la curva del Tesoro que falta o se sirve desde una copia antigua llega como aviso con nombre.
+  $: curveWarnings = (snapshot?.warnings ?? []).filter((warning) => warning.startsWith("Treasury curve:"));
 </script>
 
 <div class="rates-layout">
@@ -164,23 +167,30 @@
         <h3>Current vs prior</h3>
       </div>
     </div>
-    <div class="table-wrap">
-      <table class="data-table is-sticky is-relaxed is-body-text">
-        <thead>
-          <tr><th>Tenor</th><th>Current</th><th>Prior</th><th>Delta</th></tr>
-        </thead>
-        <tbody>
-          {#each snapshot?.rates_policy?.curve_nodes ?? [] as node}
-            <tr>
-              <td>{node.tenor}</td>
-              <td class:absent={fmt(node.current_value) === "N/A"}>{fmt(node.current_value)}</td>
-              <td class:absent={fmt(node.prior_value) === "N/A"}>{fmt(node.prior_value)}</td>
-              <td class="{node.change_bps != null && node.change_bps > 0 ? 'positive' : ''} {node.change_bps != null && node.change_bps < 0 ? 'negative' : ''}">{node.change_bps == null ? "N/A" : `${node.change_bps > 0 ? "+" : ""}${node.change_bps.toFixed(0)} bps`}</td>
-            </tr>
-          {/each}
-        </tbody>
-      </table>
-    </div>
+    {#each curveWarnings as warning}
+      <p class="source-warning">{warning.replace(/^Treasury curve:\s*/, "")}</p>
+    {/each}
+    {#if snapshot && !curveNodes.length}
+      <p class="empty-hint">No Treasury curve available.</p>
+    {:else}
+      <div class="table-wrap">
+        <table class="data-table is-sticky is-relaxed is-body-text">
+          <thead>
+            <tr><th>Tenor</th><th>Current</th><th>Prior</th><th>Delta</th></tr>
+          </thead>
+          <tbody>
+            {#each curveNodes as node}
+              <tr>
+                <td>{node.tenor}</td>
+                <td class:absent={fmt(node.current_value) === "N/A"}>{fmt(node.current_value)}</td>
+                <td class:absent={fmt(node.prior_value) === "N/A"}>{fmt(node.prior_value)}</td>
+                <td class="{node.change_bps != null && node.change_bps > 0 ? 'positive' : ''} {node.change_bps != null && node.change_bps < 0 ? 'negative' : ''}">{node.change_bps == null ? "N/A" : `${node.change_bps > 0 ? "+" : ""}${node.change_bps.toFixed(0)} bps`}</td>
+              </tr>
+            {/each}
+          </tbody>
+        </table>
+      </div>
+    {/if}
   </article>
 
   <!-- Breakeven / Inflation split -->
@@ -342,6 +352,12 @@
     position: sticky;
     top: 0;
     z-index: 1;
+  }
+
+  .source-warning {
+    color: var(--warning);
+    font-size: var(--text-sm);
+    margin: 0 0 var(--space-2);
   }
 
   .empty-hint {

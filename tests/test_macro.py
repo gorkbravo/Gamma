@@ -25,10 +25,16 @@ from src.services.macro_adapters import (
     DBnomicsMacroAdapter,
     FredMacroAdapter,
     TreasuryCurveAdapter,
+    TreasuryCurveUnavailableError,
     USMacroEventsAdapter,
 )
 from src.services.provider_usage import ProviderUsageLedger, trace_provider
-from offline_fixtures import MACRO_CALENDAR_CAPTURED_AT, macro_calendar_fixture
+from offline_fixtures import (
+    MACRO_CALENDAR_CAPTURED_AT,
+    TREASURY_CURVE_CAPTURED_AT,
+    macro_calendar_fixture,
+    treasury_curve_fixture,
+)
 
 
 NOW = datetime(2026, 3, 20, 12, 0, 0)
@@ -38,6 +44,9 @@ EVENTS_RETRIEVED_AT = datetime(2026, 3, 20, 10, 0, 0)
 TEST_CONTACT = "Test Analyst analyst@example.com"
 TREASURY_RETRIEVED_AT = datetime(2026, 3, 20, 11, 0, 0)
 FX_RETRIEVED_AT = datetime(2026, 3, 20, 8, 30, 0)
+# TTL ya vencido: con la resolución de ~15 ms del reloj de Windows, un TTL de 0 aún puede
+# devolver la copia recién escrita.
+EXPIRED_TTL = timedelta(seconds=-1)
 
 
 def test_fred_macro_adapter_normalizes_series_points_and_provenance(tmp_path):
@@ -378,11 +387,120 @@ def test_treasury_curve_adapter_parses_curve_xml_and_preserves_cached_retrieval_
         ttl=timedelta(hours=6),
     )
 
-    assert len(calls) == 1
+    assert calls == [
+        "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/daily-treasury-rate-archives/par-yield-curve-rates-2026.xml"
+    ]
     assert first_retrieved_at == TREASURY_RETRIEVED_AT
     assert second_retrieved_at == TREASURY_RETRIEVED_AT
     assert first_rows == second_rows
     assert first_rows[datetime(2026, 3, 12, 0, 0, 0)]["10Y"] == 4.00
+
+
+def test_treasury_curve_adapter_parses_saved_official_annual_archives(tmp_path, monkeypatch):
+    # La consulta pages/xml?data=... respondía 404 el 2026-12-01; los archivos anuales no.
+    monkeypatch.setattr("src.services.macro_adapters.now_utc", lambda: TREASURY_CURVE_CAPTURED_AT)
+    requested: list[str] = []
+
+    def fetch(url: str) -> str:
+        requested.append(url)
+        return treasury_curve_fixture(url)
+
+    adapter = TreasuryCurveAdapter(CacheService(base_dir=tmp_path / "cache"), fetch_text=fetch)
+
+    nominal = adapter.load_curve_history("daily_treasury_yield_curve", years=[2026], ttl=timedelta(hours=6))
+    real = adapter.load_curve_history("daily_treasury_real_yield_curve", years=[2026], ttl=timedelta(hours=6))
+
+    assert requested == [
+        TreasuryCurveAdapter.archive_url("daily_treasury_yield_curve", 2026),
+        TreasuryCurveAdapter.archive_url("daily_treasury_real_yield_curve", 2026),
+    ]
+    assert nominal.warnings == [] and nominal.status == "ready"
+    assert nominal.retrieved_at == TREASURY_CURVE_CAPTURED_AT
+    assert len(nominal.rows) == 16
+    assert nominal.rows[datetime(2026, 11, 30)] == {"3M": 4.32, "2Y": 4.74, "5Y": 4.76, "10Y": 4.93, "30Y": 5.31}
+    assert nominal.rows[datetime(2026, 1, 2)]["10Y"] == 4.19
+    assert real.warnings == []
+    assert real.rows[datetime(2026, 11, 30)] == {"5Y": 2.590845, "7Y": 2.676179, "10Y": 2.781898, "20Y": 3.032561, "30Y": 3.175459}
+
+
+def test_treasury_curve_adapter_serves_stale_copy_with_named_warning_and_backs_off(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.services.macro_adapters.now_utc", lambda: TREASURY_CURVE_CAPTURED_AT)
+    requested: list[str] = []
+    mode = {"value": "ok"}
+
+    def fetch(url: str) -> str:
+        requested.append(url)
+        if mode["value"] == "404":
+            raise HTTPError(url, 404, "Not Found", hdrs=None, fp=None)
+        if mode["value"] == "html":
+            return "<html><body>Page moved</body></html>"
+        return treasury_curve_fixture(url)
+
+    adapter = TreasuryCurveAdapter(CacheService(base_dir=tmp_path / "cache"), fetch_text=fetch)
+    fresh = adapter.load_curve_history("daily_treasury_yield_curve", years=[2026], ttl=timedelta(hours=6))
+    assert fresh.warnings == []
+
+    # La copia guardada caduca y el Tesoro vuelve a responder 404.
+    mode["value"] = "404"
+    stale = adapter.load_curve_history("daily_treasury_yield_curve", years=[2026], ttl=EXPIRED_TTL)
+
+    assert stale.rows == fresh.rows, "the cached copy is still served"
+    assert stale.retrieved_at == TREASURY_CURVE_CAPTURED_AT
+    assert stale.status == "incomplete"
+    assert stale.warnings == [
+        "Treasury curve: Daily Treasury Par Yield Curve Rates 2026 refresh failed (HTTP 404 from home.treasury.gov); "
+        "showing the copy retrieved 2026-12-01 20:00 UTC."
+    ]
+    # El contrato antiguo (Fundamentals) recibe la copia sin lanzar.
+    rows, retrieved_at = adapter.get_curve_history("daily_treasury_yield_curve", years=[2026], ttl=EXPIRED_TTL)
+    assert rows == fresh.rows and retrieved_at == TREASURY_CURVE_CAPTURED_AT
+
+    # Dentro del intervalo de espera no se vuelve a pedir un archivo que acaba de fallar.
+    requested.clear()
+    again = adapter.load_curve_history("daily_treasury_yield_curve", years=[2026], ttl=EXPIRED_TTL)
+    assert requested == []
+    assert again.warnings == stale.warnings
+
+    # force_refresh salta la espera; una página que no es la curva no sustituye la copia buena.
+    mode["value"] = "html"
+    forced = adapter.load_curve_history("daily_treasury_yield_curve", years=[2026], ttl=EXPIRED_TTL, force_refresh=True)
+    assert len(requested) == 1
+    assert forced.rows == fresh.rows
+    assert forced.warnings == [
+        "Treasury curve: Daily Treasury Par Yield Curve Rates 2026 refresh failed (no curve rows in the file from "
+        "home.treasury.gov; the official layout may have changed); showing the copy retrieved 2026-12-01 20:00 UTC."
+    ]
+
+
+def test_treasury_curve_adapter_without_any_copy_returns_no_rows_and_names_the_outage(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.services.macro_adapters.now_utc", lambda: TREASURY_CURVE_CAPTURED_AT)
+
+    def fetch(url: str) -> str:
+        raise HTTPError(url, 404, "Not Found", hdrs=None, fp=None)
+
+    ledger = ProviderUsageLedger()
+    adapter = trace_provider(
+        TreasuryCurveAdapter(CacheService(base_dir=tmp_path / "cache"), fetch_text=fetch),
+        ledger,
+        endpoint_prefix="macro",
+        provider_id="treasury",
+    )
+
+    result = adapter.load_curve_history("daily_treasury_yield_curve", years=[2025, 2026], ttl=timedelta(hours=6))
+
+    assert result.rows == {}
+    assert result.retrieved_at is None
+    assert result.warnings == [
+        "Treasury curve: Daily Treasury Par Yield Curve Rates 2025 unavailable (HTTP 404 from home.treasury.gov).",
+        "Treasury curve: Daily Treasury Par Yield Curve Rates 2026 unavailable (HTTP 404 from home.treasury.gov).",
+    ]
+    call = ledger.snapshot().recent_calls[0]
+    assert call.provider_id == "treasury"
+    assert call.status == "unavailable"
+    assert call.message == result.warnings[0]
+    # Quien solo conoce el contrato antiguo recibe el motivo con nombre, no un HTTPError suelto.
+    with pytest.raises(TreasuryCurveUnavailableError, match="Par Yield Curve Rates 2026 unavailable"):
+        adapter.get_curve_history("daily_treasury_yield_curve", years=[2026], ttl=timedelta(hours=6))
 
 
 def test_us_macro_events_adapter_parses_official_sources_and_marks_global_transform(tmp_path, monkeypatch):
@@ -840,6 +958,24 @@ def test_live_official_macro_calendars_load_from_every_source(tmp_path):
     assert {row.source_provider for row in eu.events} == {"ecb"}
 
 
+@pytest.mark.live_network
+@pytest.mark.skipif(os.getenv("GAMMA_RUN_LIVE_TREASURY_CURVE") != "true", reason="Explicit opt-in required")
+def test_live_treasury_annual_archives_still_serve_both_par_curves(tmp_path):
+    """Opt-in: detecta el próximo cambio de URL del Tesoro (la consulta antigua cayó el 2026-12-01)."""
+
+    adapter = TreasuryCurveAdapter(CacheService(base_dir=tmp_path / "cache"))
+    today = datetime.now(timezone.utc).replace(tzinfo=None)
+    # A primeros de enero el archivo del año nuevo puede no existir todavía.
+    year = today.year if today.timetuple().tm_yday > 7 else today.year - 1
+
+    for curve_kind, tenor in (("daily_treasury_yield_curve", "10Y"), ("daily_treasury_real_yield_curve", "10Y")):
+        result = adapter.load_curve_history(curve_kind, years=[year], ttl=timedelta(hours=6), force_refresh=True)
+        assert result.warnings == []
+        latest = max(result.rows)
+        assert today - latest < timedelta(days=10), f"{curve_kind} archive looks stale: latest row {latest:%Y-%m-%d}"
+        assert result.rows[latest].get(tenor) is not None
+
+
 def test_traced_macro_calendar_reports_named_missing_sources_as_incomplete(tmp_path, monkeypatch):
     monkeypatch.setattr("src.services.macro_adapters.now_utc", lambda: MACRO_CALENDAR_CAPTURED_AT)
     ledger = ProviderUsageLedger()
@@ -1080,6 +1216,87 @@ def test_macro_service_snapshot_survives_partial_event_source_failures(tmp_path,
     # Cada fuente que falta queda nombrada en los avisos del snapshot.
     assert any(warning.startswith("Macro calendar: BLS release dates") for warning in snapshot.warnings)
     assert "Macro calendar: BEA release schedule unavailable (HTTP 403 from www.bea.gov)." in snapshot.warnings
+
+
+def _treasury_outage_fetch(url: str) -> str:
+    # Lo que devolvía home.treasury.gov el 2026-12-01 para la consulta antigua.
+    raise HTTPError(url, 404, "Not Found", hdrs=None, fp=None)
+
+
+def test_macro_snapshot_renders_rest_of_us_rates_policy_when_treasury_curve_is_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.application.macro_service.now_utc", lambda: NOW)
+    monkeypatch.setattr("src.services.macro_adapters.now_utc", lambda: NOW)
+    service = _build_macro_service()
+    service.treasury_adapter = TreasuryCurveAdapter(CacheService(base_dir=tmp_path / "cache"), fetch_text=_treasury_outage_fetch)
+
+    snapshot = service.get_snapshot(MacroSnapshotRequest(region="US", timeframe="3M", theme="all"))
+
+    rates = snapshot.rates_policy
+    assert rates is not None
+    assert rates.curve_nodes == []
+    assert "Treasury curve: Daily Treasury Par Yield Curve Rates 2026 unavailable (HTTP 404 from home.treasury.gov)." in snapshot.warnings
+    # FRED, la proxy de la senda, la escalera de reuniones y los eventos siguen ahí.
+    assert rates.policy_metrics and rates.real_yield_metrics and rates.path_metrics
+    assert rates.meeting_path is not None and rates.meeting_path.meetings
+    assert rates.events and snapshot.upcoming_events
+    # Sin curva, la procedencia del resumen ya no es el Tesoro.
+    assert rates.source_provider == "fred"
+
+
+def test_macro_snapshot_uses_stale_treasury_curve_copy_and_surfaces_its_warning(tmp_path, monkeypatch):
+    monkeypatch.setattr("src.application.macro_service.now_utc", lambda: NOW)
+    monkeypatch.setattr("src.services.macro_adapters.now_utc", lambda: TREASURY_RETRIEVED_AT)
+    cache = CacheService(base_dir=tmp_path / "cache")
+    # Copia guardada antes de la caída: las entradas del archivo oficial hasta 2026-03-02.
+    head, *entries = treasury_curve_fixture(TreasuryCurveAdapter.archive_url("daily_treasury_yield_curve", 2026)).split("<entry>")
+    kept = [entry for entry in entries if any(f"2026-0{month}-02T" in entry for month in (1, 2, 3))]
+    cache.set_json(
+        cache.make_key("macro", "treasury", "daily_treasury_yield_curve", "2026"),
+        {"retrieved_at": TREASURY_RETRIEVED_AT.isoformat(), "payload": head + "".join(f"<entry>{entry}" for entry in kept) + "</feed>\n"},
+    )
+    service = _build_macro_service()
+    service.treasury_adapter = TreasuryCurveAdapter(cache, fetch_text=_treasury_outage_fetch)
+
+    # force_refresh: la copia recién escrita aún está dentro de su TTL y no se pediría el archivo.
+    snapshot = service.get_snapshot(MacroSnapshotRequest(region="US", timeframe="1M", theme="all", force_refresh=True))
+
+    nodes = {node.tenor: node for node in snapshot.rates_policy.curve_nodes}
+    assert (nodes["10Y"].current_value, nodes["10Y"].prior_value) == (4.05, 4.19)
+    assert nodes["10Y"].change_bps == pytest.approx(-14.0)
+    assert nodes["10Y"].retrieved_at == TREASURY_RETRIEVED_AT
+    assert (
+        "Treasury curve: Daily Treasury Par Yield Curve Rates 2026 refresh failed (HTTP 404 from home.treasury.gov); "
+        "showing the copy retrieved 2026-03-20 11:00 UTC."
+    ) in snapshot.warnings
+    assert snapshot.rates_policy.source_provider == "treasury"
+
+
+@pytest.mark.parametrize("region", ["US", "Global"])
+def test_macro_snapshot_api_answers_200_with_named_warning_while_treasury_curve_is_down(tmp_path, monkeypatch, region):
+    monkeypatch.setattr("src.application.macro_service.now_utc", lambda: NOW)
+    runtime = build_runtime(
+        mock_mode=True,
+        cache_dir=tmp_path / "cache",
+        history_dir=tmp_path / "data",
+        sample_data_dir="sample_data",
+    )
+    runtime.macro_service = _build_macro_service()
+    runtime.macro_service.treasury_adapter = TreasuryCurveAdapter(
+        CacheService(base_dir=tmp_path / "treasury_cache"), fetch_text=_treasury_outage_fetch
+    )
+    client = TestClient(create_app(runtime))
+    try:
+        response = client.post("/macro/snapshot", json={"region": region, "timeframe": "3M", "theme": "all"})
+
+        # Antes de 2026-12-01 este 404 era un 500 sin cabeceras CORS ("Rates context loading" para siempre).
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["rates_policy"]["curve_nodes"] == []
+        assert payload["rates_policy"]["headline"]
+        assert any(warning.startswith("Treasury curve: Daily Treasury Par Yield Curve Rates 2026 unavailable") for warning in payload["warnings"])
+    finally:
+        client.close()
+        runtime.shutdown()
 
 
 def test_macro_service_builds_recent_event_window_studies(monkeypatch):
