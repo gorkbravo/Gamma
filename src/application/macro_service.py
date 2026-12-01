@@ -40,6 +40,7 @@ from src.services.macro_adapters import (
     FredMacroAdapter,
     MacroEventsResult,
     TreasuryCurveAdapter,
+    TreasuryCurveHistoryResult,
     USMacroEventsAdapter,
 )
 from src.utils.time import ensure_utc, now_utc
@@ -913,6 +914,7 @@ class MacroService:
             linked_markets=linked_markets.get("policy", []),
             timeframe=timeframe,
             force_refresh=request.force_refresh,
+            warnings=warnings,
         )
         trade_partners = self._build_trade_partners(region=region, timeframe=timeframe, force_refresh=request.force_refresh)
         country_compare = self._build_country_compare(region=region, comparison_region=comparison_region)
@@ -2660,9 +2662,9 @@ class MacroService:
             return f"Watch whether the next meetings validate the tightening ladder implied by {front_label} versus {policy_label}."
         return f"Focus on what would break the hold ladder first: {front_label}, {policy_label}, or linked policy contracts."
 
-    def _build_rates_policy(self, *, region: str, histories: dict[str, MacroSeriesHistory], comparison_histories: dict[str, MacroSeriesHistory], comparison_region: str | None, events: list[MacroEventRecord], linked_markets: list[MacroLinkedPredictionMarket], timeframe: str, force_refresh: bool) -> MacroRatesPolicySummary:
+    def _build_rates_policy(self, *, region: str, histories: dict[str, MacroSeriesHistory], comparison_histories: dict[str, MacroSeriesHistory], comparison_region: str | None, events: list[MacroEventRecord], linked_markets: list[MacroLinkedPredictionMarket], timeframe: str, force_refresh: bool, warnings: list[str] | None = None) -> MacroRatesPolicySummary:
         data_region = self._data_region(region)
-        curve_nodes, curve_retrieved_at = self._load_curve_nodes(region=data_region, histories=histories, force_refresh=force_refresh, timeframe=timeframe)
+        curve_nodes, curve_retrieved_at = self._load_curve_nodes(region=data_region, histories=histories, force_refresh=force_refresh, timeframe=timeframe, warnings=warnings)
         if data_region == "EU":
             policy_ids = ("eu-policy-rate", "eu-3m-rate", "eu-10y-yield", "eu-3m10y-slope")
             real_ids = ("eu-hicp-yoy", "eu-eurusd")
@@ -2728,7 +2730,7 @@ class MacroService:
             front_label=path_config["front_label"],
             alignment_label=market_alignment_label,
         )
-        return MacroRatesPolicySummary(headline=headline, summary=summary, policy_metrics=policy_metrics, curve_nodes=curve_nodes, real_yield_metrics=real_yield_metrics, events=visible_events, linked_markets=list(linked_markets), path_headline=path_headline, path_summary=path_summary, path_metrics=path_metrics, path_research_focus=path_research_focus, expectation_metrics=expectation_metrics, expectation_summary=expectation_summary, expectation_caveat=expectation_caveat, meeting_path=meeting_path, market_alignment_label=market_alignment_label, market_alignment_summary=market_alignment_summary, source_provider="treasury" if data_region == "US" else "fred", retrieved_at=_max_timestamp([curve_retrieved_at] + [row.retrieved_at for row in policy_metrics] + [row.retrieved_at for row in real_yield_metrics] + [row.retrieved_at for row in path_metrics] + [row.retrieved_at for row in expectation_metrics] + [row.retrieved_at for row in visible_events] + ([meeting_path.retrieved_at] if meeting_path is not None else [])), origin="macro_service.rates_policy", transformation_note="Rates & Policy combines region-specific series histories, Treasury XML curve snapshots where available, optional cross-region comparison overlays for matched concepts, linked prediction-market context, a front-end policy-path proxy, a transparent policy-expectation interpretation layer, and a meeting-ladder proxy derived from scheduled policy events.", comparison_region=comparison_region, comparison_summary=comparison_summary)
+        return MacroRatesPolicySummary(headline=headline, summary=summary, policy_metrics=policy_metrics, curve_nodes=curve_nodes, real_yield_metrics=real_yield_metrics, events=visible_events, linked_markets=list(linked_markets), path_headline=path_headline, path_summary=path_summary, path_metrics=path_metrics, path_research_focus=path_research_focus, expectation_metrics=expectation_metrics, expectation_summary=expectation_summary, expectation_caveat=expectation_caveat, meeting_path=meeting_path, market_alignment_label=market_alignment_label, market_alignment_summary=market_alignment_summary, source_provider="treasury" if data_region == "US" and curve_nodes else "fred", retrieved_at=_max_timestamp([curve_retrieved_at] + [row.retrieved_at for row in policy_metrics] + [row.retrieved_at for row in real_yield_metrics] + [row.retrieved_at for row in path_metrics] + [row.retrieved_at for row in expectation_metrics] + [row.retrieved_at for row in visible_events] + ([meeting_path.retrieved_at] if meeting_path is not None else [])), origin="macro_service.rates_policy", transformation_note="Rates & Policy combines region-specific series histories, Treasury XML curve snapshots where available, optional cross-region comparison overlays for matched concepts, linked prediction-market context, a front-end policy-path proxy, a transparent policy-expectation interpretation layer, and a meeting-ladder proxy derived from scheduled policy events.", comparison_region=comparison_region, comparison_summary=comparison_summary)
 
     def _build_cross_asset(self, *, region: str, histories: dict[str, MacroSeriesHistory], comparison_histories: dict[str, MacroSeriesHistory], comparison_region: str | None, divergences: list[MacroDivergenceRecord], linked_markets: dict[str, list[MacroLinkedPredictionMarket]], timeframe: str) -> list[MacroThemeComparison]:
         data_region = self._data_region(region)
@@ -3149,7 +3151,30 @@ class MacroService:
                 return -1
         return 0
 
-    def _load_curve_nodes(self, *, region: str, histories: dict[str, MacroSeriesHistory], force_refresh: bool, timeframe: str) -> tuple[list[MacroCurveNode], datetime]:
+    def _load_treasury_curve(self, curve_kind: str, *, years: list[int], ttl: timedelta, force_refresh: bool) -> TreasuryCurveHistoryResult:
+        """Carga la curva sin lanzar nunca: un fallo se convierte en filas vacías y un aviso."""
+
+        try:
+            # Los dobles que solo exponen get_curve_history no informan de años caídos ni de copias viejas.
+            loader = getattr(self.treasury_adapter, "load_curve_history", None)
+            if callable(loader):
+                return loader(curve_kind, years=years, ttl=ttl, force_refresh=force_refresh)
+            rows, retrieved_at = self.treasury_adapter.get_curve_history(curve_kind, years=years, ttl=ttl, force_refresh=force_refresh)
+            return TreasuryCurveHistoryResult(rows=dict(rows), retrieved_at=retrieved_at)
+        except Exception as exc:
+            logger.warning("Treasury curve load failed: curve=%s error=%s", curve_kind, exc)
+            message = str(exc).strip()
+            # TreasuryCurveUnavailableError ya trae los avisos con nombre del adaptador.
+            if message.startswith("Treasury curve:"):
+                return TreasuryCurveHistoryResult(rows={}, retrieved_at=None, warnings=[message])
+            detail = message[:200] or exc.__class__.__name__
+            return TreasuryCurveHistoryResult(
+                rows={},
+                retrieved_at=None,
+                warnings=[f"Treasury curve: the Treasury par yield curve could not be loaded ({exc.__class__.__name__}: {detail})."],
+            )
+
+    def _load_curve_nodes(self, *, region: str, histories: dict[str, MacroSeriesHistory], force_refresh: bool, timeframe: str, warnings: list[str] | None = None) -> tuple[list[MacroCurveNode], datetime | None]:
         if region == "EU":
             nodes: list[MacroCurveNode] = []
             retrieved_at = datetime.min
@@ -3164,8 +3189,17 @@ class MacroService:
             return nodes, (retrieved_at if retrieved_at != datetime.min else now_utc())
         current_time = now_utc()
         years = [current_time.year] + ([current_time.year - 1] if current_time.month == 1 else [])
-        nominal_history, nominal_retrieved_at = self.treasury_adapter.get_curve_history("daily_treasury_yield_curve", years=years, ttl=timedelta(hours=6), force_refresh=force_refresh)
+        curve = self._load_treasury_curve("daily_treasury_yield_curve", years=years, ttl=timedelta(hours=6), force_refresh=force_refresh)
+        curve_warnings = list(curve.warnings)
+        nominal_history, nominal_retrieved_at = curve.rows, curve.retrieved_at
         latest_date = max((date for date in nominal_history if date <= current_time), default=None)
+        if latest_date is None and not curve_warnings:
+            curve_warnings.append("Treasury curve: Daily Treasury Par Yield Curve Rates returned no observation up to today; the curve table is empty.")
+        # Una curva ausente o servida desde caché no tumba el snapshot: se avisa y el resto se pinta.
+        if warnings is not None:
+            for warning in curve_warnings:
+                if warning not in warnings:
+                    warnings.append(warning)
         if latest_date is None:
             return [], nominal_retrieved_at
         cutoff = latest_date - timedelta(days=TIMEFRAME_DAYS.get(timeframe, 93))
