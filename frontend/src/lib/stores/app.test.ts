@@ -77,6 +77,8 @@ import {
   loadPortfolioSnapshot,
   loadPredictionMarketCalibration,
   loadPredictionMarketScreener,
+  refreshPredictionMarketScreener,
+  selectPredictionMarket,
   clearStrategyLabHandoffs,
   clearStaleStrategyLabHandoffs,
   dismissStrategyLabHandoff,
@@ -100,6 +102,7 @@ import {
   predictionCalibrationSample,
   predictionMarketCalibration,
   predictionMarketDetail,
+  predictionMarketEventBook,
   predictionMarketHistory,
   predictionMarketRelated,
   predictionMarketScreener,
@@ -1255,6 +1258,115 @@ describe("app store orchestration", () => {
     // the contract bundle must not fetch it.
     expect(fetchMock.mock.calls.every((call) => !String(call[0]).includes("/calibration"))).toBe(true);
     expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}")).sort_by).toBe("open_interest_desc");
+  });
+
+  describe("refreshing a contract (GUA-20261105-5)", () => {
+    // Respuestas mínimas por ruta: el store solo las guarda.
+    function routeFetch() {
+      return vi.fn().mockImplementation(async (url: string) => {
+        const path = String(url);
+        if (path.includes("/prediction-markets/screener")) {
+          return ok({ markets: [makePredictionMarket("polymarket:fed-cut")], venues: [], warnings: [] });
+        }
+        if (path.includes("/outcome-history")) return ok({ market_id: "polymarket:fed-cut", requested_range: "max", series: [] });
+        if (path.includes("/history")) return ok({ market_id: "polymarket:fed-cut", points: [], warnings: [] });
+        if (path.includes("/wallet-summary")) return ok({ market_id: "polymarket:fed-cut", participants: [], warnings: [] });
+        if (path.includes("/related")) return ok({ market_id: "polymarket:fed-cut", related: [] });
+        if (path.includes("/depth")) return ok({ market_id: "polymarket:fed-cut", bids: [], asks: [], warnings: [] });
+        if (path.includes("/handoffs")) return ok({ market_id: "polymarket:fed-cut", handoffs: [] });
+        return ok(makePredictionMarket("polymarket:fed-cut"));
+      });
+    }
+
+    const urls = (fetchMock: ReturnType<typeof vi.fn>) => fetchMock.mock.calls.map((call) => String(call[0]));
+    const isDetail = (url: string) => /\/prediction-markets\/markets\/polymarket:fed-cut(\?|$)/.test(url);
+
+    it("rereads the open contract and its depth when the screener is force-refreshed", async () => {
+      const fetchMock = routeFetch();
+      vi.stubGlobal("fetch", fetchMock);
+
+      await loadPredictionMarketScreener({ query: "fed", venues: ["polymarket"], forceRefresh: true });
+
+      const detailUrls = urls(fetchMock).filter(isDetail);
+      expect(detailUrls).toEqual([expect.stringContaining("/prediction-markets/markets/polymarket:fed-cut?force_refresh=true")]);
+      expect(urls(fetchMock).some((url) => url.endsWith("/depth?force_refresh=true"))).toBe(true);
+    });
+
+    it("keeps the cached contract read for a plain screener run", async () => {
+      const fetchMock = routeFetch();
+      vi.stubGlobal("fetch", fetchMock);
+
+      await loadPredictionMarketScreener({ query: "fed", venues: ["polymarket"] });
+
+      expect(urls(fetchMock).filter(isDetail)).toEqual([expect.not.stringContaining("force_refresh")]);
+      expect(urls(fetchMock).some((url) => url.includes("force_refresh"))).toBe(false);
+    });
+
+    it("reuses the visible screener filters for the top-bar Refresh", async () => {
+      const fetchMock = routeFetch();
+      vi.stubGlobal("fetch", fetchMock);
+
+      await loadPredictionMarketScreener({ query: "fed", venues: ["polymarket"], status: "open", sortBy: "volume_desc", limit: 15 });
+      await refreshPredictionMarketScreener();
+
+      const screenerBodies = fetchMock.mock.calls
+        .filter((call) => String(call[0]).includes("/prediction-markets/screener"))
+        .map((call) => JSON.parse(String(call[1]?.body ?? "{}")));
+      expect(screenerBodies).toHaveLength(2);
+      expect(screenerBodies[1]).toMatchObject({
+        query: "fed",
+        venues: ["polymarket"],
+        sort_by: "volume_desc",
+        limit: 15,
+        force_refresh: true
+      });
+      expect(screenerBodies[0].force_refresh).toBe(false);
+    });
+
+    it("keeps the event book when the same contract is reread", async () => {
+      const fetchMock = routeFetch();
+      vi.stubGlobal("fetch", fetchMock);
+      await selectPredictionMarket("polymarket:fed-cut");
+      const eventBook = { market_id: "polymarket:fed-cut", legs: [] } as unknown as Parameters<typeof predictionMarketEventBook.set>[0];
+      predictionMarketEventBook.set(eventBook);
+
+      await selectPredictionMarket("polymarket:fed-cut", { forceRefresh: true, resetThread: false });
+
+      // La vista solo pide el libro al cambiar de contrato: vaciarlo aquí lo dejaba en blanco.
+      expect(get(predictionMarketEventBook)).toBe(eventBook);
+    });
+
+    it("ignores an earlier selection whose responses arrive after a newer one", async () => {
+      // Visto en el navegador: la carga inicial de la pestaña llegó después de una búsqueda
+      // y dejó en la ficha otro contrato distinto del seleccionado.
+      let releaseSlow: () => void = () => undefined;
+      const slowGate = new Promise<void>((resolve) => {
+        releaseSlow = resolve;
+      });
+      const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+        const path = String(url);
+        const id = path.includes("polymarket:slow") ? "polymarket:slow" : "polymarket:fast";
+        if (id === "polymarket:slow") await slowGate;
+        if (path.includes("/outcome-history")) return ok({ market_id: id, requested_range: "max", series: [] });
+        if (path.includes("/history")) return ok({ market_id: id, points: [], warnings: [] });
+        if (path.includes("/wallet-summary")) return ok({ market_id: id, participants: [], warnings: [] });
+        if (path.includes("/related")) return ok({ market_id: id, related: [] });
+        if (path.includes("/depth")) return ok({ market_id: id, bids: [], asks: [], warnings: [] });
+        if (path.includes("/handoffs")) return ok({ market_id: id, handoffs: [] });
+        return ok(makePredictionMarket(id));
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const slow = selectPredictionMarket("polymarket:slow");
+      await selectPredictionMarket("polymarket:fast");
+      expect(get(loading).predictionDetail).toBe(true);
+      releaseSlow();
+      await slow;
+
+      expect(get(selectedPredictionMarketId)).toBe("polymarket:fast");
+      expect(get(predictionMarketDetail)?.market_id).toBe("polymarket:fast");
+      expect(get(loading).predictionDetail).toBe(false);
+    });
   });
 
   it("requests calibration with explicit lead times and sample size", async () => {

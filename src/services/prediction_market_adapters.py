@@ -42,7 +42,7 @@ class PredictionMarketAdapter(Protocol):
     ) -> list[PredictionMarketRecord]:
         ...
 
-    def get_market(self, provider_market_id: str) -> PredictionMarketRecord | None:
+    def get_market(self, provider_market_id: str, *, force_refresh: bool = False) -> PredictionMarketRecord | None:
         ...
 
     def get_history(self, market: PredictionMarketRecord) -> list[PredictionProbabilityPoint]:
@@ -491,11 +491,14 @@ class PolymarketAdapter(BasePredictionMarketAdapter):
             "series": event.get("series") if isinstance(event.get("series"), list) else [],
         }
 
-    def get_market(self, provider_market_id: str) -> PredictionMarketRecord | None:
+    def get_market(self, provider_market_id: str, *, force_refresh: bool = False) -> PredictionMarketRecord | None:
+        # force_refresh salta la caché de 60 s: el Refresh del screener y el del contrato
+        # deben mostrar la misma lectura del venue (GUA-20261105-5).
         cache_key = self.cache.make_key("prediction_markets", self.provider, "detail", provider_market_id)
         payload, retrieved_at = self._fetch_cached_json(
             cache_key,
             f"{self._gamma_base}/markets/{provider_market_id}",
+            force_refresh=force_refresh,
         )
         if not isinstance(payload, dict) or not payload:
             return None
@@ -508,6 +511,7 @@ class PolymarketAdapter(BasePredictionMarketAdapter):
                     extra_key,
                     f"{self._gamma_base}/markets",
                     {"condition_ids": condition_id},
+                    force_refresh=force_refresh,
                 )
                 if isinstance(extra_payload, list) and extra_payload:
                     enriched = extra_payload[0]
@@ -651,6 +655,7 @@ class PolymarketAdapter(BasePredictionMarketAdapter):
         market: PredictionMarketRecord,
         *,
         outcome_token_id: str | None = None,
+        force_refresh: bool = False,
     ) -> PredictionOrderBookDepth:
         """Read-only CLOB depth for one outcome token.
 
@@ -672,6 +677,7 @@ class PolymarketAdapter(BasePredictionMarketAdapter):
             cache_key,
             f"{self._clob_base}/book",
             {"token_id": token_id},
+            force_refresh=force_refresh,
         )
         raw_bids = payload.get("bids", []) if isinstance(payload, dict) else []
         raw_asks = payload.get("asks", []) if isinstance(payload, dict) else []
@@ -1107,14 +1113,17 @@ class KalshiAdapter(BasePredictionMarketAdapter):
             records.append(record)
         return records
 
-    def get_market(self, provider_market_id: str) -> PredictionMarketRecord | None:
-        market_response = self._fetch_market_payload(provider_market_id)
+    def get_market(self, provider_market_id: str, *, force_refresh: bool = False) -> PredictionMarketRecord | None:
+        market_response = self._fetch_market_payload(provider_market_id, force_refresh=force_refresh)
         if market_response is None:
             return None
         market_payload, retrieved_at = market_response
         if not isinstance(market_payload, dict):
             return None
-        event_payload = self._get_event_payload(str(market_payload.get("event_ticker") or "").strip())
+        event_payload = self._get_event_payload(
+            str(market_payload.get("event_ticker") or "").strip(),
+            force_refresh=force_refresh,
+        )
         return self._normalize_market(
             market_payload,
             retrieved_at=max(retrieved_at, event_payload[1] if event_payload else retrieved_at),
@@ -1223,6 +1232,7 @@ class KalshiAdapter(BasePredictionMarketAdapter):
         market: PredictionMarketRecord,
         *,
         outcome_token_id: str | None = None,
+        force_refresh: bool = False,
     ) -> PredictionOrderBookDepth:
         """Read-only Kalshi depth, normalized onto the YES probability axis.
 
@@ -1244,6 +1254,7 @@ class KalshiAdapter(BasePredictionMarketAdapter):
             cache_key,
             f"{self._trade_base}/markets/{market.provider_market_id}/orderbook",
             {"depth": KALSHI_ORDERBOOK_DEPTH},
+            force_refresh=force_refresh,
         )
         book = payload.get("orderbook", {}) if isinstance(payload, dict) else {}
         yes_rows = book.get("yes") if isinstance(book, dict) else None
@@ -1476,7 +1487,12 @@ class KalshiAdapter(BasePredictionMarketAdapter):
                 break
         return markets[:target], retrieved_at
 
-    def _fetch_market_payload(self, provider_market_id: str) -> tuple[dict[str, Any], datetime] | None:
+    def _fetch_market_payload(
+        self,
+        provider_market_id: str,
+        *,
+        force_refresh: bool = False,
+    ) -> tuple[dict[str, Any], datetime] | None:
         attempts = (
             ("live", f"{self._trade_base}/markets/{provider_market_id}"),
             ("historical", f"{self._trade_base}/historical/markets/{provider_market_id}"),
@@ -1486,7 +1502,10 @@ class KalshiAdapter(BasePredictionMarketAdapter):
             cache_key = self.cache.make_key("prediction_markets", self.provider, "detail", scope, provider_market_id)
             try:
                 payload, retrieved_at = self._fetch_cached_json(
-                    cache_key, url, max_age=SETTLED_TTL if scope == "historical" else LIVE_QUOTE_TTL
+                    cache_key,
+                    url,
+                    force_refresh=force_refresh,
+                    max_age=SETTLED_TTL if scope == "historical" else LIVE_QUOTE_TTL,
                 )
             except Exception as exc:
                 last_error = exc

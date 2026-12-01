@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from itertools import groupby
-from typing import TYPE_CHECKING, Sequence
+from typing import TYPE_CHECKING, Any, Sequence
 
 from src.application.prediction_market_taxonomy import build_cross_domain_handoffs
 from src.models.handoff import CrossTabHandoffEnvelope
@@ -441,12 +441,23 @@ class PredictionMarketService:
             warnings=warnings,
         )
 
-    def get_market_detail(self, market_id: str) -> PredictionMarketRecord | None:
+    @staticmethod
+    def _fetch_market(adapter: Any, provider_market_id: str, *, force_refresh: bool = False) -> PredictionMarketRecord | None:
+        """Lee un contrato; el argumento solo viaja cuando se pide una lectura nueva.
+
+        Así un adaptador o doble de prueba que no conoce ``force_refresh`` sigue funcionando
+        en la ruta normal, y el Refresh del usuario salta la caché de 60 s del venue.
+        """
+        if force_refresh:
+            return adapter.get_market(provider_market_id, force_refresh=True)
+        return adapter.get_market(provider_market_id)
+
+    def get_market_detail(self, market_id: str, *, force_refresh: bool = False) -> PredictionMarketRecord | None:
         adapter = self._resolve_adapter(market_id)
         if adapter is None:
             return None
         provider_market_id = self._provider_market_id(market_id)
-        market = adapter.get_market(provider_market_id)
+        market = self._fetch_market(adapter, provider_market_id, force_refresh=force_refresh)
         if market is None:
             return None
 
@@ -931,6 +942,7 @@ class PredictionMarketService:
         market_id: str,
         *,
         outcome_id: str | None = None,
+        force_refresh: bool = False,
     ) -> PredictionOrderBookDepth | None:
         """Resting size behind the selected contract's quote.
 
@@ -941,7 +953,7 @@ class PredictionMarketService:
         adapter = self._resolve_adapter(market_id)
         if adapter is None:
             return None
-        market = adapter.get_market(self._provider_market_id(market_id))
+        market = self._fetch_market(adapter, self._provider_market_id(market_id), force_refresh=force_refresh)
         if market is None:
             return None
         detail = self._canonicalize_market(market)
@@ -963,7 +975,10 @@ class PredictionMarketService:
                 origin=detail.origin,
             )
         try:
-            depth = fetch_book(detail, outcome_token_id=outcome.token_id if outcome else None)
+            book_options: dict[str, Any] = {"outcome_token_id": outcome.token_id if outcome else None}
+            if force_refresh:
+                book_options["force_refresh"] = True
+            depth = fetch_book(detail, **book_options)
         except Exception as exc:
             return PredictionOrderBookDepth(
                 market_id=detail.market_id,

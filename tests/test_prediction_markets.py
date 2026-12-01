@@ -3944,6 +3944,154 @@ def test_settled_prediction_market_lists_keep_a_longer_cache(tmp_path):
     assert len(calls) == 1
 
 
+# --- Refresh del contrato (GUA-20261105-5): el detalle y la profundidad saltan la caché ---
+
+
+def _polymarket_detail_payload(volume_24h: float) -> dict:
+    return {
+        "id": "123",
+        "conditionId": "0xabc",
+        "question": "Will rates fall?",
+        "outcomes": '["Yes", "No"]',
+        "outcomePrices": '["0.6100", "0.3900"]',
+        "clobTokenIds": '["yes-token", "no-token"]',
+        "active": True,
+        "closed": False,
+        "volumeNum": 125000.0,
+        "volume24hr": volume_24h,
+        "bestBid": 0.6,
+        "bestAsk": 0.62,
+        "lastTradePrice": 0.61,
+        "endDate": "2026-12-18T00:00:00Z",
+        "events": [{"id": "event-1", "title": "Fed decision"}],
+        "tags": [{"label": "Fed Rates"}],
+    }
+
+
+def test_polymarket_contract_refresh_bypasses_the_live_quote_cache(tmp_path):
+    """La auditoría vio 529,567 de volumen 24 h en la ficha frente a 209,440 en la fila
+    refrescada: la ficha salía de caché aunque el screener se hubiera releído."""
+
+    from src.services.cache import CacheService
+    from src.services.prediction_market_adapters import PolymarketAdapter
+
+    volumes = iter([529567.0, 209440.0])
+    calls: list[str] = []
+
+    def fetch(url, params=None):
+        calls.append(url)
+        return _polymarket_detail_payload(next(volumes))
+
+    adapter = PolymarketAdapter(CacheService(base_dir=tmp_path / "cache", ttl_hours=24), fetch_json=fetch)
+
+    first = adapter.get_market("123")
+    cached = adapter.get_market("123")
+    refreshed = adapter.get_market("123", force_refresh=True)
+
+    assert first is not None and cached is not None and refreshed is not None
+    assert first.volume_24h == cached.volume_24h == 529567.0
+    assert refreshed.volume_24h == 209440.0
+    assert len(calls) == 2
+
+
+def test_kalshi_contract_refresh_rereads_the_market_and_its_event(tmp_path):
+    from src.services.cache import CacheService
+    from src.services.prediction_market_adapters import KalshiAdapter
+
+    calls: list[str] = []
+
+    def fetch(url, params=None):
+        calls.append(url)
+        if url.endswith("/markets/KXFED-25"):
+            return {
+                "market": {
+                    "ticker": "KXFED-25",
+                    "event_ticker": "KXFED",
+                    "title": "Fed hikes 25 bps?",
+                    "status": "active",
+                    "yes_bid_dollars": "0.7700",
+                    "yes_ask_dollars": "0.7900",
+                    "volume_24h_fp": str(len(calls)),
+                }
+            }
+        if url.endswith("/events/KXFED"):
+            return {"event": {"title": "Fed December", "category": "Economics"}, "markets": []}
+        raise AssertionError(f"Unexpected request: {url}")
+
+    adapter = KalshiAdapter(CacheService(base_dir=tmp_path / "cache", ttl_hours=24), fetch_json=fetch)
+
+    adapter.get_market("KXFED-25")
+    adapter.get_market("KXFED-25")
+    assert len(calls) == 2  # mercado + evento, el segundo acceso sale de caché
+
+    adapter.get_market("KXFED-25", force_refresh=True)
+    assert len(calls) == 4
+    assert sum(url.endswith("/events/KXFED") for url in calls) == 2
+
+
+def test_contract_detail_and_depth_routes_forward_force_refresh(tmp_path):
+    record = _build_market(
+        market_id="polymarket:123",
+        venue="polymarket",
+        provider_market_id="123",
+        title="Will rates fall?",
+        event_title="Fed decision",
+        category="Economics",
+        current_probability=0.61,
+        retrieved_at=datetime(2026, 12, 1, 12, 0, 0),
+    )
+
+    class RecordingAdapter:
+        provider = "polymarket"
+
+        def __init__(self) -> None:
+            self.market_calls: list[dict] = []
+            self.book_calls: list[dict] = []
+
+        def list_markets(self, *, status="open", limit=50, force_refresh=False, query="", category=None):
+            return [record]
+
+        def get_market(self, provider_market_id: str, **kwargs):
+            self.market_calls.append(kwargs)
+            return record
+
+        def get_history(self, market):
+            return []
+
+        def get_order_book(self, market, **kwargs):
+            from src.models.prediction_markets import PredictionOrderBookDepth
+
+            self.book_calls.append(kwargs)
+            return PredictionOrderBookDepth(market_id=market.market_id, venue="polymarket", source_provider="polymarket")
+
+    adapter = RecordingAdapter()
+    service = PredictionMarketService(adapters={"polymarket": adapter})
+
+    service.get_market_detail("polymarket:123")
+    service.get_order_book_depth("polymarket:123")
+    # La ruta normal no pasa el argumento: los dobles antiguos sin force_refresh siguen valiendo.
+    assert adapter.market_calls == [{}, {}]
+    assert len(adapter.book_calls) == 1 and "force_refresh" not in adapter.book_calls[0]
+
+    service.get_market_detail("polymarket:123", force_refresh=True)
+    service.get_order_book_depth("polymarket:123", force_refresh=True)
+    assert adapter.market_calls[2:] == [{"force_refresh": True}, {"force_refresh": True}]
+    assert adapter.book_calls[1]["force_refresh"] is True
+
+    runtime = build_runtime(
+        mock_mode=True,
+        cache_dir=tmp_path / "cache",
+        history_dir=tmp_path / "data",
+        sample_data_dir="sample_data",
+    )
+    runtime.prediction_market_service = service
+    with TestClient(create_app(runtime)) as client:
+        assert client.get("/prediction-markets/markets/polymarket:123?force_refresh=true").status_code == 200
+        assert client.get("/prediction-markets/markets/polymarket:123/depth?force_refresh=true").status_code == 200
+        assert client.get("/prediction-markets/markets/polymarket:123").status_code == 200
+    assert adapter.market_calls[4:] == [{"force_refresh": True}, {"force_refresh": True}, {}]
+
+
 # --- Kalshi sigue la regla de Polymarket (decisión del propietario, 2026-11-27) ---
 
 

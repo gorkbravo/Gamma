@@ -2848,7 +2848,16 @@ export async function loadMacroSeriesHistory(seriesId: string, options: MacroLoa
   }
 }
 
+// Filtros de la última consulta del screener. El Refresh de la barra superior los reutiliza;
+// antes pedía el listado genérico y sustituía el filtrado sin que los campos lo reflejaran.
+let lastPredictionScreenerOptions: PredictionMarketScreenerOptions = {};
+
+export function refreshPredictionMarketScreener() {
+  return loadPredictionMarketScreener({ ...lastPredictionScreenerOptions, forceRefresh: true });
+}
+
 export async function loadPredictionMarketScreener(options: PredictionMarketScreenerOptions = {}) {
+  lastPredictionScreenerOptions = { ...options, forceRefresh: false };
   setLoading("prediction", true);
   try {
     const response = await postJson<PredictionMarketListResponse>("/prediction-markets/screener", {
@@ -2873,7 +2882,10 @@ export async function loadPredictionMarketScreener(options: PredictionMarketScre
     const nextSelection = selectedStillVisible ? currentSelection : (response.markets[0]?.market_id ?? null);
     if (nextSelection) {
       await selectPredictionMarket(nextSelection, {
-        resetThread: nextSelection !== currentSelection || get(predictionMarketDetail) == null
+        resetThread: nextSelection !== currentSelection || get(predictionMarketDetail) == null,
+        // Un Refresh del screener también relee el contrato abierto: si no, la fila y la
+        // ficha muestran lecturas distintas del venue (GUA-20261105-5).
+        forceRefresh: options.forceRefresh ?? false
       });
     } else {
       selectedPredictionMarketId.set(null);
@@ -3205,27 +3217,43 @@ export async function loadPredictionMarketCalibration(
   }
 }
 
+// Solo la selección más reciente escribe en los stores. Sin esto, una carga lenta (la
+// inicial de la pestaña) podía llegar después de una búsqueda posterior y dejar en la
+// ficha un contrato distinto del seleccionado (verificación de GUA-20261105-5).
+let predictionSelectionSequence = 0;
+
 export async function selectPredictionMarket(
   marketId: string,
-  options: { resetThread?: boolean } & PredictionHistoryOptions = {}
+  options: { resetThread?: boolean; forceRefresh?: boolean } & PredictionHistoryOptions = {}
 ) {
+  const sequence = ++predictionSelectionSequence;
+  const sameMarket = get(predictionMarketDetail)?.market_id === marketId;
   selectedPredictionMarketId.set(marketId);
   if (options.resetThread ?? true) {
     resetCopilotCard("prediction_markets");
   }
-  // A new contract must not inherit the previous contract's outcome selection
-  // or its event book.
-  predictionHistoryOutcomeId.set(options.outcomeId ?? null);
-  predictionMarketOutcomeSeries.set(null);
-  predictionMarketEventBook.set(null);
-  predictionMarketDepth.set(null);
-  predictionMarketHandoffs.set([]);
-  setLoading("predictionDetail", true);
+  if (!sameMarket) {
+    // A new contract must not inherit the previous contract's outcome selection
+    // or its event book.
+    predictionHistoryOutcomeId.set(options.outcomeId ?? null);
+    predictionMarketOutcomeSeries.set(null);
+    predictionMarketEventBook.set(null);
+    predictionMarketDepth.set(null);
+    predictionMarketHandoffs.set([]);
+  } else if (options.outcomeId !== undefined) {
+    // Releer el mismo contrato conserva su libro del evento (la vista solo lo pide al
+    // cambiar de contrato) y la selección de resultado, salvo que se pida otra.
+    predictionHistoryOutcomeId.set(options.outcomeId);
+  }
+  // Lectura nueva del venue para la ficha y la profundidad; el resto sigue su caché.
+  const refreshQuery = options.forceRefresh ? "?force_refresh=true" : "";
+  // Contador: con dos lecturas solapadas, el indicador sigue activo hasta que acaban ambas.
+  beginLoading("predictionDetail");
   try {
     const historyParams = predictionHistoryQuery(options);
     const [detailResult, historyResult, walletResult, relatedResult, outcomeResult, depthResult, handoffResult] =
       await Promise.allSettled([
-      getJson<PredictionMarket>(`/prediction-markets/markets/${marketId}`),
+      getJson<PredictionMarket>(`/prediction-markets/markets/${marketId}${refreshQuery}`),
       getJson<PredictionProbabilityHistoryResponse>(
         `/prediction-markets/markets/${marketId}/history?${historyParams.toString()}`
       ),
@@ -3234,11 +3262,16 @@ export async function selectPredictionMarket(
       getJson<PredictionOutcomeSeriesResponse>(
         `/prediction-markets/markets/${marketId}/outcome-history?${historyParams.toString()}`
       ),
-      getJson<PredictionOrderBookDepth>(`/prediction-markets/markets/${marketId}/depth`),
+      getJson<PredictionOrderBookDepth>(`/prediction-markets/markets/${marketId}/depth${refreshQuery}`),
       getJson<{ market_id: string; handoffs: CrossTabHandoffEnvelope[] }>(
         `/prediction-markets/markets/${marketId}/handoffs`
       )
     ]);
+
+    if (sequence !== predictionSelectionSequence) {
+      // Una selección o un Refresh posterior ya está en curso: esta respuesta llega tarde.
+      return;
+    }
 
     const errors: unknown[] = [];
 
@@ -3289,7 +3322,7 @@ export async function selectPredictionMarket(
   } catch (error) {
     setError(error);
   } finally {
-    setLoading("predictionDetail", false);
+    endLoading("predictionDetail");
   }
 }
 

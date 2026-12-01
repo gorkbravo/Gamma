@@ -251,6 +251,7 @@
     riskWorkspaceBasis,
     setRiskWorkspaceMode,
     loadPredictionMarketScreener,
+    refreshPredictionMarketScreener,
     loadPredictionMarketHistory,
     runPredictionMarketComparison,
     loadCryptoWorkspace,
@@ -2268,7 +2269,8 @@
     }
 
     if ($activeTab === "prediction_markets") {
-      await loadPredictionMarketScreener({ forceRefresh: true });
+      // Reutiliza los filtros visibles del screener y relee el contrato abierto.
+      await refreshPredictionMarketScreener();
     }
 
     if ($activeTab === "crypto") {

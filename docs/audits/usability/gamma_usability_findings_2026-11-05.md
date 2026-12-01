@@ -111,7 +111,8 @@ Thesis 1 as a trade:
    - Status: Fixed in `5f01681`: the route returns 200 with Data API v2 data (37 trades, 10 participants for the December 2026 market), and a failed request degrades to a warning.
 5. **P2 — GUA-20261105-5: the contract page ignores a screener Refresh** and shows an 11-hour-old detail (24H volume 529,567 against 209,440 in the refreshed row; "Retrieved 3:13:36 AM" at 14:07) (Thesis 1, step 4).
    - Acceptance: the contract refreshes with the screener, or offers its own refresh, and the two agree.
-   - Status: Open.
+   - Root cause: venue responses were cached for 24 hours unless `force_refresh`. The screener Refresh forced its list, but the contract detail was requested without it and came from that cache. Since 9610032 (2026-11-27) live quotes expire after 60 s, which shrank the gap but did not close it: the Refresh still never reached the contract, and the contract had no refresh of its own.
+   - Status: Fixed on 2026-12-01 (both options). `GET /prediction-markets/markets/{id}` and `/depth` take `force_refresh`, which both venue adapters pass through to the market, event and order-book reads. A screener Refresh rereads the open contract and its depth. Contract mode has its own `Refresh`. The top-bar Refresh reuses the visible screener filters; before, it requested the default list while the inputs still showed the user's query. Found while verifying: a slow earlier selection (the tab's initial load) could resolve after a later search and leave a different contract on the page than the one selected. Only the latest selection now writes the contract stores. Live check (Polymarket, query "Fed"): after a Refresh, the screener row and the contract both read 4.75%, 24H volume 1,771,997 and bid/ask 0.047/0.048, retrieved 2 s apart.
 6. **P2 — GUA-20261105-6: the Meeting Ladder spreads the whole 2Y−Fed Funds gap over the next two meetings.** That gives +73 bp by January, against ≈ +25 bp in the contracts and +33 bp in the 3M bill (Thesis 1, steps 1 and 3). The text calls it a proxy, but the table reads as a meeting path.
    - Acceptance: spread the gap over the meetings inside the 2Y horizon, or anchor the near meetings to the 3M bill or futures.
    - Root cause: the ladder took its meetings from the snapshot's first 12 calendar events, where data releases left two or three FOMC meetings, and spread the whole gap across them. Found while fixing it on 2026-12-01: the Fed's calendar page now splits each year's panel across lines, so the FOMC parser read 2021-2027 as one year and invented December 2026 meetings (the December meetings of 2025, 2021 and 2024) while losing 2027.
@@ -180,7 +181,7 @@ Thesis 1 as a trade:
 
 **P2**
 4. **GUA-20261105-4** — wallet summary 410 → unavailable with a warning. Status: Fixed (`5f01681`, Data API v2).
-5. **GUA-20261105-5** — contract detail refresh. Status: Open.
+5. **GUA-20261105-5** — contract detail refresh. Status: Fixed on 2026-12-01 (Refresh reaches the contract, contract-level Refresh, top-bar Refresh keeps the filters, late selections ignored).
 6. **GUA-20261105-6** — ladder methodology. Status: Fixed on 2026-12-01 (tenor-consistent ladder from the full calendar; FOMC parser fixed for the new page markup).
 7. **GUA-20261105-7** — the Rates table in Copilot's Sitrep context. Status: Open.
 8. **GUA-20261105-8 to -11** — visual and state fixes. Status: Fixed (`499642c`, `0697257`, `e70d6e4`, `d296f6f`). Open for gamma-ui: whole-row tones in Risk's simple tables; the overlapping MC VaR and ES labels.

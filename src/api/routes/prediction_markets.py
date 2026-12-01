@@ -137,9 +137,14 @@ def prediction_market_import_saved_research(
 
 
 @router.get("/prediction-markets/markets/{market_id}", response_model=PredictionMarketModel)
-def prediction_market_detail(market_id: str, request: Request) -> PredictionMarketModel:
+def prediction_market_detail(
+    market_id: str,
+    request: Request,
+    force_refresh: bool = Query(default=False),
+) -> PredictionMarketModel:
     runtime = request.app.state.runtime
-    market = runtime.prediction_market_service.get_market_detail(market_id)
+    # El Refresh del screener o del contrato pide una lectura nueva del venue (GUA-20261105-5).
+    market = runtime.prediction_market_service.get_market_detail(market_id, force_refresh=force_refresh)
     if market is None:
         raise HTTPException(status_code=404, detail=f"Prediction market not found: {market_id}")
     return PredictionMarketModel.from_domain(market)
@@ -258,10 +263,15 @@ def prediction_market_depth(
     market_id: str,
     request: Request,
     outcome_id: str | None = Query(default=None, max_length=256),
+    force_refresh: bool = Query(default=False),
 ) -> PredictionOrderBookDepthResponseModel:
     """Read-only resting depth behind a contract's quote. No order entry."""
     runtime = request.app.state.runtime
-    depth = runtime.prediction_market_service.get_order_book_depth(market_id, outcome_id=outcome_id)
+    depth = runtime.prediction_market_service.get_order_book_depth(
+        market_id,
+        outcome_id=outcome_id,
+        force_refresh=force_refresh,
+    )
     if depth is None:
         raise HTTPException(status_code=404, detail=f"Prediction market not found: {market_id}")
     return PredictionOrderBookDepthResponseModel.from_domain(depth)

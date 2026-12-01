@@ -118,7 +118,10 @@
     | ((marketId: string, options?: { leadTimes?: number[]; sampleSize?: number }) => Promise<unknown> | void)
     | undefined = undefined;
   export let onLoadScreener: (options?: PredictionMarketScreenerOptions) => Promise<unknown> | void;
-  export let onSelectMarket: (marketId: string) => Promise<unknown> | void;
+  export let onSelectMarket: (
+    marketId: string,
+    options?: { forceRefresh?: boolean; resetThread?: boolean }
+  ) => Promise<unknown> | void;
   export let onLoadHistory:
     | ((
         marketId: string,
@@ -328,6 +331,13 @@
   async function openContract(marketId: string) {
     await onSelectMarket(marketId);
     mode = "contract";
+  }
+
+  // Relee este contrato del venue sin pasar por la caché (GUA-20261105-5). Conserva el
+  // hilo de Copilot: es el mismo contrato con datos más recientes.
+  function refreshContract() {
+    if (!detail) return;
+    void onSelectMarket(detail.market_id, { forceRefresh: true, resetThread: false });
   }
 
   function stepContract(direction: -1 | 1) {
@@ -1231,6 +1241,13 @@
               </button>
             {/if}
             <div class="nav-actions">
+              <button
+                type="button"
+                class="btn is-ghost ghost-button auto"
+                disabled={!detail || loading}
+                title="Reload this contract and its depth from the venue"
+                on:click={refreshContract}>Refresh</button
+              >
               <button type="button" class="btn is-ghost ghost-button auto" on:click={() => stepContract(-1)} title="Previous ([)"
                 >←</button
               >

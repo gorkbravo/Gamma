@@ -124,7 +124,8 @@ class OfflinePredictionVenueAdapter:
         del status, force_refresh, query, category
         return list(self.records[:limit])
 
-    def get_market(self, provider_market_id: str) -> PredictionMarketRecord | None:
+    def get_market(self, provider_market_id: str, *, force_refresh: bool = False) -> PredictionMarketRecord | None:
+        del force_refresh
         return next((row for row in self.records if row.provider_market_id == provider_market_id), None)
 
     def get_history(self, market: PredictionMarketRecord) -> list[PredictionProbabilityPoint]:
