@@ -262,7 +262,12 @@ describe("options surface view models", () => {
   });
 
   it("derives ATM term and surface diagnostics", () => {
-    const surface = makeSurface();
+    const base = makeSurface();
+    // GUA-20261202-11: el vencimiento largo necesita una cotización alrededor del dinero.
+    const atmPair = base.pairs!.find((row) => row.expiry === "20260515" && row.strike === 100)!;
+    const surface = makeSurface({
+      pairs: [...base.pairs!, { ...atmPair, pair_id: "20260717-100", expiry: "20260717" }],
+    });
 
     expect(nearestStrikeIndex(surface)).toBe(2);
     expect(deriveTermStructure(surface)).toEqual([

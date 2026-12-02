@@ -8,12 +8,18 @@ import {
   blackScholesGreeks,
   buildStrategyTemplateLegs,
   defaultStrategyExpiry,
+  deriveChainGreekRows,
   deriveChainRows,
   deriveIvSurfaceAlerts,
+  deriveObservedTermStructure,
   deriveOverviewSnapshot,
   deriveStrategyGreeks,
   deriveSurfaceStats,
   describeHeadlineExpiry,
+  describeQuoteCoverage,
+  describeTermSlope,
+  ivObservationBasis,
+  quotedStrikesForExpiry,
   selectHeadlineExpiry,
   selectedExpiryForSurface,
   type StrategyLeg,
@@ -94,7 +100,14 @@ function surface(overrides: Partial<IvSurface> = {}): IvSurface {
 
 describe("GUA-20261021-10 headline expiry", () => {
   it("skips the same-day and next-days expiries for the headline but keeps them in the chain", () => {
-    const loaded = surface();
+    // El titular y el vencimiento largo están cotizados en el ATM (GUA-20261202-11).
+    const loaded = surface({
+      pairs: [
+        ...surface().pairs!,
+        pair("20261030", 163, 0.48, 0.48, 3.1, 3.0),
+        pair("20270219", 163, 0.469, 0.469, 18.0, 17.5),
+      ],
+    });
     const stats = deriveSurfaceStats(loaded, AUDIT_NOW);
 
     expect(HEADLINE_MIN_DTE).toBe(7);
@@ -243,5 +256,132 @@ describe("GUA-20261021-10 empty symbol state", () => {
 
     expect(message).toContain("enter an underlying symbol");
     expect(message).not.toContain("SPY");
+  });
+});
+
+// GUA-20261202-11 (auditoría en vivo de SPY, 2026-12-02): un vencimiento cotizado solo en
+// el ala bajista daba un "ATM" del 22 % y un Term de +8,3 pp; la cuadrícula lo extendía plano.
+describe("GUA-20261202-11 quote-grounded term slope", () => {
+  const expiries = ["20261030", "20261120", "20270219"];
+  const strikes = [140, 150, 163, 171, 180];
+  const grid = [
+    [0.3, 0.26, 0.2, 0.19, 0.2],
+    [0.27, 0.24, 0.21, 0.2, 0.2],
+    [0.3, 0.29, 0.29, 0.29, 0.29],
+  ];
+  const wingOnly = () =>
+    surface({
+      expiries,
+      strikes,
+      iv_grid: grid,
+      points: 15,
+      pairs: [
+        pair("20261030", 150, 0.26, 0.26, 13.5, 0.4),
+        pair("20261030", 163, 0.2, 0.2, 3.0, 3.0),
+        pair("20261030", 171, 0.19, 0.19, 0.9, 8.9),
+        pair("20261120", 163, 0.21, 0.21, 6.0, 6.0),
+        // El largo solo cotiza en el ala bajista.
+        pair("20270219", 140, 0.31, 0.29, 26.0, 4.1),
+        pair("20270219", 150, 0.29, 0.29, 19.0, 6.2),
+      ],
+    });
+
+  it("skips a back expiry quoted only in a wing and measures the term to the last quoted ATM", () => {
+    const stats = deriveSurfaceStats(wingOnly(), AUDIT_NOW);
+
+    expect(ivObservationBasis(wingOnly(), "20270219", 163)).toBe("strike_extended");
+    expect(stats.frontExpiry).toBe("20261030");
+    expect(stats.frontAtmIvBasis).toBe("observed");
+    expect(stats.backExpiry).toBe("20261120");
+    expect(stats.backAtmIv).toBeCloseTo(0.21, 8);
+    expect(stats.termSkippedExpiries).toEqual(["20270219"]);
+    expect(stats.termSlope).toBeCloseTo(0.01, 8);
+    expect(describeTermSlope(stats)).toBe(
+      "Back ATM IV minus front ATM IV, 2026/10/30 (9D) to 2026/11/20 (30D). Skips 2027/02/19: no quote around the money, so their ATM IV would be extended from other strikes or expiries."
+    );
+  });
+
+  it("leaves the term slope empty when no later expiry has a quote around the money", () => {
+    const loaded = wingOnly();
+    const stats = deriveSurfaceStats(
+      { ...loaded, pairs: loaded.pairs!.filter((row) => row.expiry !== "20261120") },
+      AUDIT_NOW
+    );
+
+    expect(stats.backExpiry).toBeNull();
+    expect(stats.backAtmIv).toBeNull();
+    expect(stats.termSlope).toBeNull();
+    expect(stats.termSkippedExpiries).toEqual(["20261120", "20270219"]);
+    expect(describeTermSlope(stats)).toContain("No term slope: no expiry after 2026/10/30 has a quote around the money.");
+  });
+
+  it("leaves the term slope empty when the headline ATM itself is not quoted", () => {
+    const loaded = wingOnly();
+    const stats = deriveSurfaceStats(
+      { ...loaded, pairs: loaded.pairs!.filter((row) => !(row.expiry === "20261030" && row.strike !== 150)) },
+      AUDIT_NOW
+    );
+
+    expect(stats.frontAtmIvBasis).toBe("strike_extended");
+    expect(stats.frontAtmIv).toBeCloseTo(0.2, 8);
+    expect(stats.termSlope).toBeNull();
+    expect(describeTermSlope(stats)).toBe("No term slope: the headline expiry 2026/10/30 has no quote around the money.");
+  });
+
+  it("reads the basis from the quotes, not from the display model's cell lineage", () => {
+    const fitted = surface({
+      ...wingOnly(),
+      surface_model: "ssvi",
+      surface_model_status: "partial",
+      cell_sources: grid.map((row) => row.map(() => "model_fitted")),
+    });
+    const stats = deriveSurfaceStats(fitted, AUDIT_NOW);
+
+    expect(stats.backExpiry).toBe("20261120");
+    expect(stats.termSkippedExpiries).toEqual(["20270219"]);
+    expect(deriveObservedTermStructure(fitted).map((point) => point.expiry)).toEqual(["20261030", "20261120"]);
+  });
+
+  it("marks Greek rows priced from an extended IV and says which strikes are quoted", () => {
+    const loaded = wingOnly();
+    const backRows = deriveChainGreekRows(loaded, "20270219");
+    const monthRows = deriveChainGreekRows(loaded, "20261120");
+    const frontRows = deriveChainGreekRows(loaded, "20261030");
+
+    expect(backRows.map((row) => row.basis)).toEqual([
+      "observed",
+      "observed",
+      "strike_extended",
+      "strike_extended",
+      "strike_extended",
+    ]);
+    expect(quotedStrikesForExpiry(loaded, "20270219")).toEqual([140, 150]);
+    expect(describeQuoteCoverage(backRows, quotedStrikesForExpiry(loaded, "20270219"))).toBe(
+      "Quoted strikes: 140–150. Italic rows have no quote at their strike; outside that range the IV is extended, not observed."
+    );
+    expect(describeQuoteCoverage(monthRows, quotedStrikesForExpiry(loaded, "20261120"))).toBe(
+      "Quoted strikes: 163 only. Italic rows have no quote at their strike; outside that range the IV is extended, not observed."
+    );
+    expect(frontRows.map((row) => row.basis)).toEqual([
+      "strike_extended",
+      "observed",
+      "observed",
+      "observed",
+      "strike_extended",
+    ]);
+    const noQuotes = { ...loaded, pairs: loaded.pairs!.filter((row) => row.expiry !== "20261120") };
+    expect(deriveChainGreekRows(noQuotes, "20261120").every((row) => row.basis === "no_expiry_observation")).toBe(true);
+    expect(describeQuoteCoverage(deriveChainGreekRows(noQuotes, "20261120"), [])).toBe(
+      "No quote on this expiry: every row uses an IV taken from other expiries."
+    );
+  });
+
+  it("keeps the earlier term behaviour for a surface without option pairs", () => {
+    const stats = deriveSurfaceStats(surface({ ...wingOnly(), pairs: [] }), AUDIT_NOW);
+
+    expect(stats.frontAtmIvBasis).toBe("unknown");
+    expect(stats.backExpiry).toBe("20270219");
+    expect(stats.termSlope).toBeCloseTo(0.09, 8);
+    expect(describeQuoteCoverage(deriveChainGreekRows(surface({ ...wingOnly(), pairs: [] }), "20270219"), [])).toBeNull();
   });
 });

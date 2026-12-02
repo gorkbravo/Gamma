@@ -55,8 +55,13 @@
     deriveSurfaceStats,
     deriveTermCurve,
     deriveTermStructure,
+    describeQuoteCoverage,
+    describeTermSlope,
     hasParametricIvFit,
     isFittedCell,
+    isQuoteGroundedBasis,
+    IV_OBSERVATION_BASIS_LABELS,
+    quotedStrikesForExpiry,
     livePositionForSymbol,
     nearestStrikeIndex,
     optionsStrategyStateFromWorkingAnalysis,
@@ -237,6 +242,8 @@
   $: expiryIsExplicit = Boolean(selectedExpiry && result?.expiries.includes(selectedExpiry));
   $: chainRows = deriveChainRows(result, activeExpiry);
   $: chainGreekRows = deriveChainGreekRows(result, activeExpiry);
+  // GUA-20261202-11: qué strikes del vencimiento están cotizados de verdad.
+  $: greekCoverageNote = describeQuoteCoverage(chainGreekRows, quotedStrikesForExpiry(result, activeExpiry));
   $: overview = deriveOverviewSnapshot(result, activeExpiry);
   $: termStructure = deriveTermStructure(result);
   $: hasFittedModel = hasParametricIvFit(result);
@@ -764,8 +771,8 @@
       </div>
       <div class="source-strip">
         <div><span>Spot</span><strong class:absent={money(result?.spot) === "N/A"}>{money(result?.spot)}</strong></div>
-        <div><span>ATM IV</span><strong class:absent={pct(surfaceStats.frontAtmIv) === "N/A"}>{pct(surfaceStats.frontAtmIv)}</strong></div>
-        <div><span>Term</span><strong class={rowClass(surfaceStats.termSlope)} class:absent={signedPct(surfaceStats.termSlope) === "N/A"}>{signedPct(surfaceStats.termSlope)}</strong></div>
+        <div><span>ATM IV</span><strong class:absent={pct(surfaceStats.frontAtmIv) === "N/A"} class:not-quoted={surfaceStats.frontAtmIvBasis != null && !isQuoteGroundedBasis(surfaceStats.frontAtmIvBasis)} title={isQuoteGroundedBasis(surfaceStats.frontAtmIvBasis) || !surfaceStats.frontAtmIvBasis ? undefined : IV_OBSERVATION_BASIS_LABELS[surfaceStats.frontAtmIvBasis]}>{pct(surfaceStats.frontAtmIv)}</strong></div>
+        <div><span>Term</span><strong class={rowClass(surfaceStats.termSlope)} class:absent={signedPct(surfaceStats.termSlope) === "N/A"} title={describeTermSlope(surfaceStats)}>{signedPct(surfaceStats.termSlope)}</strong></div>
         <div><span>Expiry</span><strong class:absent={formatExpiry(activeExpiry) === "N/A"}>{formatExpiry(activeExpiry)}</strong></div>
         <div><span>Depth</span><strong class:absent={depthLabel(result?.collection?.depth_preset) === "N/A"}>{depthLabel(result?.collection?.depth_preset)}</strong></div>
         <div><span>Source</span><ProvenanceBadge data={surfaceBadge} /></div>
@@ -795,7 +802,7 @@
         <article class="panel kpi-panel">
           <div class="kpi-grid">
             <div class="metric"><span>Front ATM IV</span><strong class:absent={pct(surfaceStats.frontAtmIv) === "N/A"} class:fitted={isFittedCell(surfaceStats.frontAtmIvSource)}>{pct(surfaceStats.frontAtmIv)}</strong><small title={describeHeadlineExpiry(surfaceStats)}>{formatExpiry(surfaceStats.frontExpiry)}{surfaceStats.frontExpiryDte != null ? ` · ${surfaceStats.frontExpiryDte}D` : ""}{surfaceStats.skippedExpiries.length ? ` · skips ${surfaceStats.skippedExpiries.length} shorter` : ""}{isFittedCell(surfaceStats.frontAtmIvSource) ? " · fitted" : ""}</small></div>
-            <div class="metric"><span>Back ATM IV</span><strong class:absent={pct(surfaceStats.backAtmIv) === "N/A"} class:fitted={isFittedCell(surfaceStats.backAtmIvSource)}>{pct(surfaceStats.backAtmIv)}</strong><small>{signedPct(surfaceStats.termSlope)} slope{isFittedCell(surfaceStats.backAtmIvSource) ? " · fitted" : ""}</small></div>
+            <div class="metric"><span>Back ATM IV</span><strong class:absent={pct(surfaceStats.backAtmIv) === "N/A"} class:fitted={isFittedCell(surfaceStats.backAtmIvSource)}>{pct(surfaceStats.backAtmIv)}</strong><small title={describeTermSlope(surfaceStats)}>{signedPct(surfaceStats.termSlope)} slope{surfaceStats.backExpiry ? ` · ${formatExpiry(surfaceStats.backExpiry)}` : ""}{surfaceStats.termSkippedExpiries.length ? ` · skips ${surfaceStats.termSkippedExpiries.length} later` : ""}{isFittedCell(surfaceStats.backAtmIvSource) ? " · fitted" : ""}</small></div>
             <div class="metric"><span>ATM Strike</span><strong class:absent={fmt(surfaceStats.atmStrike, 2) === "N/A"}>{fmt(surfaceStats.atmStrike, 2)}</strong><small>Spot {money(result?.spot)}</small></div>
             <div class="metric"><span>Put / Call OI</span><strong class:absent={fmt(overview.putCallOpenInterestRatio, 2) === "N/A"}>{fmt(overview.putCallOpenInterestRatio, 2)}</strong><small>Volume {fmt(overview.putCallVolumeRatio, 2)}</small></div>
             <div class="metric"><span>Implied Move</span><strong class:absent={pct(overview.atmPair?.impliedMovePct) === "N/A"}>{pct(overview.atmPair?.impliedMovePct)}</strong><small>Straddle {money(overview.atmPair?.straddleMidpoint)}</small></div>
@@ -1029,7 +1036,11 @@
                 </thead>
                 <tbody>
                   {#each chainGreekRows as row}
-                    <tr class:atm={row.strike === overview.atmPair?.strike}>
+                    <tr
+                      class:atm={row.strike === overview.atmPair?.strike}
+                      class:not-quoted={row.basis !== "observed" && row.basis !== "unknown"}
+                      title={row.basis === "unknown" ? undefined : IV_OBSERVATION_BASIS_LABELS[row.basis]}
+                    >
                       <td class:absent={fmt(row.strike, 1) === "N/A"}>{fmt(row.strike, 1)}</td>
                       <td>{formatGreekMetric(row, "call")}</td>
                       <td>{formatGreekMetric(row, "put")}</td>
@@ -1039,6 +1050,9 @@
                 </tbody>
               </table>
             </div>
+            {#if greekCoverageNote}
+              <p class="muted coverage-note">{greekCoverageNote}</p>
+            {/if}
           {:else}
             <p class="muted">Load a fitted surface to calculate Gamma-owned Greeks.</p>
           {/if}
@@ -1871,6 +1885,18 @@
 
   .metric strong.fitted {
     color: var(--text-1);
+  }
+
+  /* GUA-20261202-11: un valor sin cotización en su strike no pasa por observado.
+     El strike sigue recto: es el identificador de la fila, no un valor derivado. */
+  .greek-panel tr.not-quoted td:not(:first-child),
+  .source-strip strong.not-quoted {
+    font-style: italic;
+  }
+
+  .coverage-note {
+    font-size: var(--text-2xs);
+    margin: 0;
   }
 
   .contracts-field {

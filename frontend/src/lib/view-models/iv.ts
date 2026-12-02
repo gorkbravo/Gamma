@@ -1,4 +1,4 @@
-import type { CopilotWorkingAnalysis, IvSessionStatus, IvSurface, SystemStatus, TimeSeriesPoint } from "../api/types";
+import type { CopilotWorkingAnalysis, IvOptionPair, IvSessionStatus, IvSurface, SystemStatus, TimeSeriesPoint } from "../api/types";
 
 export type OptionsMode =
   | "overview"
@@ -97,6 +97,71 @@ export function isFittedCell(code: string | null | undefined): boolean {
 }
 
 /**
+ * GUA-20261202-11: base de observación de un valor de la cuadrícula, independiente
+ * del modelo de display. Spline y SSVI marcan todas las celdas como "model_fitted",
+ * así que el linaje ya no distingue una cotización de una extensión plana desde el
+ * ala; esta base sale de los pares con IV del propio vencimiento.
+ * "unknown" solo aparece cuando la superficie no trae pares (datos antiguos).
+ */
+export type IvObservationBasis =
+  | "observed"
+  | "strike_interpolated"
+  | "strike_extended"
+  | "no_expiry_observation"
+  | "unknown";
+
+export const IV_OBSERVATION_BASIS_LABELS: Record<IvObservationBasis, string> = {
+  observed: "Quoted at this strike",
+  strike_interpolated: "Between quoted strikes on this expiry",
+  strike_extended: "Extended beyond the quoted strikes on this expiry",
+  no_expiry_observation: "No quote on this expiry; taken from other expiries",
+  unknown: "Quote coverage unavailable",
+};
+
+const STRIKE_TOLERANCE = 1e-8;
+
+function pairHasIv(pair: IvOptionPair): boolean {
+  return [pair.call_implied_volatility, pair.put_implied_volatility, pair.blended_implied_volatility].some(
+    (value) => value != null && Number.isFinite(value) && value > 0
+  );
+}
+
+/** Strikes con IV observada en un vencimiento, ordenados y sin duplicados. */
+export function quotedStrikesForExpiry(surface: IvSurface | null | undefined, expiry: string | null | undefined): number[] {
+  if (!surface?.pairs?.length || !expiry) {
+    return [];
+  }
+  const strikes = surface.pairs
+    .filter((pair) => pair.expiry === expiry && Number.isFinite(pair.strike) && pairHasIv(pair))
+    .map((pair) => Number(pair.strike))
+    .sort((left, right) => left - right);
+  return strikes.filter((strike, index) => index === 0 || Math.abs(strike - strikes[index - 1]) > STRIKE_TOLERANCE);
+}
+
+export function ivObservationBasis(
+  surface: IvSurface | null | undefined,
+  expiry: string | null | undefined,
+  strike: number | null | undefined
+): IvObservationBasis {
+  if (!surface?.pairs?.length || !expiry || strike == null || !Number.isFinite(strike)) {
+    return "unknown";
+  }
+  const quoted = quotedStrikesForExpiry(surface, expiry);
+  if (!quoted.length) {
+    return "no_expiry_observation";
+  }
+  if (quoted.some((value) => Math.abs(value - strike) <= STRIKE_TOLERANCE)) {
+    return "observed";
+  }
+  return strike > quoted[0] && strike < quoted[quoted.length - 1] ? "strike_interpolated" : "strike_extended";
+}
+
+/** Un valor apoyado en cotizaciones del propio vencimiento a ambos lados (o en el strike). */
+export function isQuoteGroundedBasis(basis: IvObservationBasis | null | undefined): boolean {
+  return basis === "observed" || basis === "strike_interpolated" || basis === "unknown";
+}
+
+/**
  * GUA-20261021-10: el titular (Front ATM IV, pendiente, movimiento implícito) usa
  * el primer vencimiento con al menos N = 7 días naturales. Un 0D (o 1D fuera de
  * sesión) cotizado antes de la apertura no es una lectura de volatilidad útil.
@@ -162,6 +227,30 @@ export function describeHeadlineExpiry(
   return `Headline uses the first expiry with at least ${HEADLINE_MIN_DTE} calendar days (${front}).${skipped}`;
 }
 
+/** GUA-20261202-11: de qué vencimientos sale Term y cuáles se saltan, o por qué falta. */
+export function describeTermSlope(
+  stats: Pick<
+    SurfaceStats,
+    "frontExpiry" | "frontExpiryDte" | "frontAtmIvBasis" | "backExpiry" | "backExpiryDte" | "termSkippedExpiries" | "termSlope"
+  >
+): string {
+  const label = (expiry: string) => expiry.replace(/^(\d{4})-?(\d{2})-?(\d{2})$/, "$1/$2/$3");
+  const withDte = (expiry: string, dte: number | null) => (dte != null ? `${label(expiry)} (${dte}D)` : label(expiry));
+  if (!stats.frontExpiry) {
+    return "No expiry is loaded for the term slope.";
+  }
+  const skipped = stats.termSkippedExpiries.length
+    ? ` Skips ${stats.termSkippedExpiries.map(label).join(", ")}: no quote around the money, so their ATM IV would be extended from other strikes or expiries.`
+    : "";
+  if (!isQuoteGroundedBasis(stats.frontAtmIvBasis)) {
+    return `No term slope: the headline expiry ${label(stats.frontExpiry)} has no quote around the money.`;
+  }
+  if (stats.termSlope == null || !stats.backExpiry) {
+    return `No term slope: no expiry after ${label(stats.frontExpiry)} has a quote around the money.${skipped}`;
+  }
+  return `Back ATM IV minus front ATM IV, ${withDte(stats.frontExpiry, stats.frontExpiryDte)} to ${withDte(stats.backExpiry, stats.backExpiryDte)}.${skipped}`;
+}
+
 /**
  * GUA-20261021-10: las plantillas toman un horizonte. Por defecto, el primer
  * vencimiento con ≥ 30 DTE; si ninguno llega, el más cercano a 30 disponible.
@@ -198,8 +287,20 @@ export interface SurfaceStats {
   headlineRule: HeadlineExpirySelection["rule"];
   frontAtmIv: number | null;
   frontAtmIvSource: string | null;
+  /** GUA-20261202-11: cobertura de cotizaciones del ATM del titular. */
+  frontAtmIvBasis: IvObservationBasis | null;
+  /**
+   * GUA-20261202-11: el vencimiento largo es el último posterior al titular cuyo ATM
+   * está cotizado o entre strikes cotizados; nunca una extensión plana desde el ala.
+   */
+  backExpiry: string | null;
+  backExpiryDte: number | null;
   backAtmIv: number | null;
   backAtmIvSource: string | null;
+  backAtmIvBasis: IvObservationBasis | null;
+  /** Vencimientos posteriores al largo, saltados por no tener cotización alrededor del dinero. */
+  termSkippedExpiries: string[];
+  /** Nulo si el ATM del titular no está cotizado o ningún vencimiento posterior lo está. */
   termSlope: number | null;
   minIv: number | null;
   maxIv: number | null;
@@ -317,6 +418,8 @@ export interface ChainGreekRow {
   dte: number;
   call: OptionGreekSet | null;
   put: OptionGreekSet | null;
+  /** GUA-20261202-11: si la IV que valora la fila está cotizada, interpolada o extendida. */
+  basis: IvObservationBasis;
 }
 
 export interface StrategyLeg {
@@ -573,8 +676,13 @@ export function deriveSurfaceStats(surface: IvSurface | null, now = new Date()):
     headlineRule: "none",
     frontAtmIv: null,
     frontAtmIvSource: null,
+    frontAtmIvBasis: null,
+    backExpiry: null,
+    backExpiryDte: null,
     backAtmIv: null,
     backAtmIvSource: null,
+    backAtmIvBasis: null,
+    termSkippedExpiries: [],
     termSlope: null,
     minIv: null,
     maxIv: null,
@@ -590,19 +698,42 @@ export function deriveSurfaceStats(surface: IvSurface | null, now = new Date()):
   // GUA-20261021-10: fila del titular, no la fila 0 (que puede ser un 0D pre-mercado).
   const headline = selectHeadlineExpiry(surface, now);
   const frontRow = Math.max(0, headline.index);
+  const atmStrike = surface.strikes[atmIndex] ?? null;
   const frontAtmIv = surface.iv_grid[frontRow]?.[atmIndex] ?? null;
-  const backAtmIv = surface.iv_grid[surface.iv_grid.length - 1]?.[atmIndex] ?? null;
+  const frontAtmIvBasis = headline.expiry ? ivObservationBasis(surface, headline.expiry, atmStrike) : null;
+  // GUA-20261202-11: se busca hacia atrás el último vencimiento con el ATM apoyado en
+  // cotizaciones; los posteriores (solo alas cotizadas, o nada) quedan como saltados.
+  let backRow = -1;
+  const termSkippedExpiries: string[] = [];
+  for (let row = surface.expiries.length - 1; row > frontRow; row -= 1) {
+    const value = surface.iv_grid[row]?.[atmIndex];
+    const basis = ivObservationBasis(surface, surface.expiries[row], atmStrike);
+    if (value != null && Number.isFinite(value) && isQuoteGroundedBasis(basis)) {
+      backRow = row;
+      break;
+    }
+    termSkippedExpiries.unshift(surface.expiries[row]);
+  }
+  const backExpiry = backRow >= 0 ? surface.expiries[backRow] : null;
+  const backAtmIv = backRow >= 0 ? surface.iv_grid[backRow]?.[atmIndex] ?? null : null;
+  const termSlope =
+    frontAtmIv != null && backAtmIv != null && isQuoteGroundedBasis(frontAtmIvBasis) ? backAtmIv - frontAtmIv : null;
   return {
-    atmStrike: surface.strikes[atmIndex] ?? null,
+    atmStrike,
     frontExpiry: headline.expiry,
     frontExpiryDte: headline.dte,
     skippedExpiries: headline.skippedExpiries,
     headlineRule: headline.rule,
     frontAtmIv,
     frontAtmIvSource: cellSource(surface, frontRow, atmIndex),
+    frontAtmIvBasis,
+    backExpiry,
+    backExpiryDte: backExpiry ? daysToExpiry(backExpiry, now) : null,
     backAtmIv,
-    backAtmIvSource: cellSource(surface, surface.iv_grid.length - 1, atmIndex),
-    termSlope: frontAtmIv != null && backAtmIv != null ? backAtmIv - frontAtmIv : null,
+    backAtmIvSource: backRow >= 0 ? cellSource(surface, backRow, atmIndex) : null,
+    backAtmIvBasis: backExpiry ? ivObservationBasis(surface, backExpiry, atmStrike) : null,
+    termSkippedExpiries,
+    termSlope,
     minIv: values.length ? Math.min(...values) : null,
     maxIv: values.length ? Math.max(...values) : null,
     averageIv: values.length ? values.reduce((sum, value) => sum + value, 0) / values.length : null,
@@ -1432,7 +1563,10 @@ export function deriveFittedSmileSamples(
 
 export function deriveObservedTermStructure(surface: IvSurface | null | undefined): Array<{ expiry: string; iv: number }> {
   if (!surface) return [];
+  const atmStrike = surface.strikes[nearestStrikeIndex(surface)] ?? null;
   return surface.expiries.flatMap((expiry) => {
+    // GUA-20261202-11: un vencimiento cotizado solo en un ala no da un punto ATM observado.
+    if (!isQuoteGroundedBasis(ivObservationBasis(surface, expiry, atmStrike))) return [];
     const rows = deriveChainRows(surface, expiry).filter((row) => row.blendedIv != null && Number.isFinite(row.blendedIv));
     if (!rows.length) return [];
     const nearest = [...rows].sort((left, right) =>
@@ -1519,8 +1653,31 @@ export function deriveChainGreekRows(surface: IvSurface | null, expiry: string |
       dte,
       call: hasSigma ? blackScholesGreeks("call", surface.spot!, strike, years, sigma as number) : null,
       put: hasSigma ? blackScholesGreeks("put", surface.spot!, strike, years, sigma as number) : null,
+      basis: ivObservationBasis(surface, expiry, strike),
     };
   });
+}
+
+/**
+ * GUA-20261202-11: nota de cobertura de la tabla de griegas; nula si todas las filas
+ * están cotizadas (o la superficie no trae pares).
+ */
+export function describeQuoteCoverage(rows: ChainGreekRow[], quotedStrikes: number[]): string | null {
+  if (!rows.length || rows.every((row) => row.basis === "observed" || row.basis === "unknown")) {
+    return null;
+  }
+  if (!quotedStrikes.length) {
+    return "No quote on this expiry: every row uses an IV taken from other expiries.";
+  }
+  const strikeLabel = (strike: number) => String(Number(strike.toFixed(2)));
+  const range =
+    quotedStrikes.length === 1
+      ? `${strikeLabel(quotedStrikes[0])} only`
+      : `${strikeLabel(quotedStrikes[0])}–${strikeLabel(quotedStrikes[quotedStrikes.length - 1])}`;
+  const extended = rows.some((row) => row.basis === "strike_extended");
+  return `Quoted strikes: ${range}. Italic rows have no quote at their strike${
+    extended ? "; outside that range the IV is extended, not observed" : ""
+  }.`;
 }
 
 export function deriveStrategyGreeks(
