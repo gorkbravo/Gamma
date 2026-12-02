@@ -4,6 +4,8 @@ Live product workflow audits and research-thread evaluations.
 
 ## Audits
 
+- [`gamma_usability_findings_2026-12-02-crypto.md`](./gamma_usability_findings_2026-12-02-crypto.md) (current): first usability audit of Crypto, live public providers without IBKR; market data, DEX reserves and the synthetic basket match CoinGecko and GeckoTerminal, while layer buckets were size tiers, narrative screens held three names per category and "AI" matched inside "BNB Chain" (3 P1, fixed the same day; 6 P2, 1 P3).
+
 - [`gamma_usability_findings_2026-11-05.md`](./gamma_usability_findings_2026-11-05.md) (current): live IBKR audit for the V6 visual hardening (both themes, no new P0/P1 visual finding); the December-versus-January Fed path thesis was partially confirmed. Two backend P1s found live were fixed the same day with the user's go-ahead: Copilot hung when Prediction Markets was in context (Polymarket retired Data API v1), and Macro read its policy bias from resolved 2025 contracts. Four P2 visual and state defects and the Sitrep Prior column were also fixed on the branch.
 
 - [`gamma_usability_findings_2026-10-27.md`](./gamma_usability_findings_2026-10-27.md): historical - verify-only live IBKR retest of the 2026-10-21 fixes plus the Event Book ladder and `us_macro_events`; every retested P0/P1 holds after nine follow-up fixes found live (Commodities SITREP 50 s → ~11 s, FOMC dropped on its first day, partial calls counted as failures, Operator SEC warning and transcript noise, Retry on cancelled turns); the six findings it opened were closed the same evening (see its Closure section).
