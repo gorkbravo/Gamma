@@ -874,6 +874,28 @@ def test_cached_equity_history_discovery_dedupes_deepest_and_includes_expired_co
     assert any("expired file-backed history" in warning for warning in warnings)
 
 
+def test_cached_equity_discovery_folds_ohlcv_twins_into_their_instrument(tmp_path):
+    # GUA-20261202-13 (live 2026-12-02): los gemelos OHLCV de la caché entraban como OHLCV_GLD y
+    # OHLCV_<conId>, y cada clúster de la red de dependencias era una serie con su duplicado.
+    cache = CacheService(base_dir=tmp_path / "cache", ttl_hours=24)
+    idx = pd.date_range("2025-01-02", periods=180, freq="B")
+    gld = pd.Series([100 + i * 0.3 + (i % 5) * 0.4 for i in range(len(idx))], index=idx)
+    held = pd.Series([200 + i * 0.5 - (i % 3) * 0.7 for i in range(len(idx))], index=idx)
+
+    cache.set("gld_stk_usd_smart_lookback_252", gld)
+    cache.set("ohlcv_gld_stk_usd_smart_lookback_252", gld)
+    cache.set("ohlcv_tlt_stk_usd_smart_lookback_252", held * 0.5)
+    cache.set("ohlcv_208813719_stk_usd_lookback_252", held)
+
+    service = _make_risk_service(market_data=_StubMarketData(cache=cache))
+    histories, warnings = service._discover_cached_equity_histories(lookback_days=252, base_currency="USD")
+
+    assert set(histories) == {"GLD", "TLT"}
+    assert not any(symbol.startswith("OHLCV") for symbol in histories)
+    # El gemelo de una posición (clave por conId) se descarta como el fichero de cierre por conId.
+    assert any("1 numeric ids" in warning for warning in warnings)
+
+
 def test_compute_adds_cached_equity_reference_cloud_without_changing_portfolio_candidates(tmp_path):
     cache = CacheService(base_dir=tmp_path / "cache", ttl_hours=24)
     idx = pd.date_range("2026-01-02", periods=90, freq="B")

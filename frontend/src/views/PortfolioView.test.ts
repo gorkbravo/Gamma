@@ -51,6 +51,11 @@ describe("PortfolioView", () => {
     expect(body).toContain('aria-label="Portfolio performance benchmark"');
     expect(body).toContain('aria-label="Portfolio chart view"');
     expect(body).toContain('aria-haspopup="dialog"');
+    // GUA-20261202-14: la traza local no descuenta flujos, así que no se presenta como rentabilidad.
+    expect(body).toContain("Stored Value Change");
+    expect(body).toContain("2 local snapshots · not flow-adjusted");
+    expect(body).toContain("Stored Value Max DD");
+    expect(body).not.toContain("Stored Return");
   });
 
   it("distinguishes a disconnected live provider from an empty account", () => {

@@ -6,7 +6,7 @@ import threading
 import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import pandas as pd
 from ib_insync import IB, Contract, Forex, util
@@ -43,6 +43,10 @@ class QuoteSnapshot:
     price: Optional[float]
     field: Optional[str]
     delayed: bool
+
+
+# Elige (precio, campo, diferido) a partir de un ticker de ib_insync.
+PricePicker = Callable[[Any], Tuple[Optional[float], Optional[str], bool]]
 
 
 class MarketDataService:
@@ -369,7 +373,13 @@ class MarketDataService:
         timeout = timeout_seconds or self.quote_timeout_seconds
         prefer_live = self.market_data_mode in {"live", "auto"}
         self._set_market_data_type(live=prefer_live)
-        snapshot = self._fetch_snapshot_quote(contract, timeout, prefer_live=prefer_live)
+        # GUA-20261202-12: sin selector propio, un par FX tomaba siempre el ``close`` (cierre previo).
+        snapshot = self._fetch_snapshot_quote(
+            contract,
+            timeout,
+            prefer_live=prefer_live,
+            picker=self._best_fx_price,
+        )
         if snapshot.price is not None and snapshot.price != 0:
             rate = float(snapshot.price)
             if invert:
@@ -567,10 +577,16 @@ class MarketDataService:
         except Exception:
             pass
 
-    def _fetch_snapshot_quote(self, contract: Contract, timeout_seconds: float, prefer_live: bool) -> QuoteSnapshot:
+    def _fetch_snapshot_quote(
+        self,
+        contract: Contract,
+        timeout_seconds: float,
+        prefer_live: bool,
+        picker: Optional[PricePicker] = None,
+    ) -> QuoteSnapshot:
         if not self._is_connected():
             return QuoteSnapshot(None, None, False)
-        price, field, delayed = self._request_snapshot(contract, timeout_seconds)
+        price, field, delayed = self._request_snapshot(contract, timeout_seconds, picker)
         if price is not None:
             return QuoteSnapshot(price, field, delayed)
 
@@ -579,13 +595,21 @@ class MarketDataService:
 
         # Fallback to delayed data if live snapshot produced nothing.
         self._set_market_data_type(live=False)
-        price2, field2, delayed2 = self._request_snapshot(contract, timeout_seconds)
+        price2, field2, delayed2 = self._request_snapshot(contract, timeout_seconds, picker)
         self._set_market_data_type(live=True)
         if price2 is not None:
             return QuoteSnapshot(price2, field2, True)
         return QuoteSnapshot(price, field, delayed or delayed2 or self.market_data_mode == "delayed")
 
-    def _request_snapshot(self, contract: Contract, timeout_seconds: float) -> tuple[Optional[float], Optional[str], bool]:
+    def _request_snapshot(
+        self,
+        contract: Contract,
+        timeout_seconds: float,
+        picker: Optional[PricePicker] = None,
+    ) -> tuple[Optional[float], Optional[str], bool]:
+        # El selector por defecto es el de valores (last > close > mid); los pares FX usan el suyo.
+        choose = picker or self._best_price
+
         def _do_request():
             try:
                 ticker = self.ib.reqMktData(contract, snapshot=True)
@@ -597,7 +621,7 @@ class MarketDataService:
             field = None
             delayed = False
             while time.time() - start < timeout_seconds:
-                price, field, delayed = self._best_price(ticker)
+                price, field, delayed = choose(ticker)
                 if price is not None:
                     break
                 self.ib.sleep(0.1)
@@ -635,6 +659,25 @@ class MarketDataService:
         if self._is_valid(getattr(ticker, "delayedClose", None)):
             return True
         return False
+
+    def _best_fx_price(self, ticker) -> tuple[Optional[float], Optional[str], bool]:
+        """Tipo de cambio spot: punto medio de la horquilla (en tiempo real o diferida).
+
+        IDEALPRO no publica ``last``, así que ``_best_price`` devolvía siempre ``close``, que es el
+        cierre de la sesión anterior y no un spot (GUA-20261202-12: el EUR→USD de Portfolio iba a
+        1,0858 con el punto medio en 1,0837). Sin horquilla no hay precio: quien llama decide el
+        respaldo, y ``FXService`` conserva el suyo.
+        """
+        delayed_flag = self._is_delayed(ticker)
+        bid = getattr(ticker, "bid", None)
+        ask = getattr(ticker, "ask", None)
+        if self._is_valid(bid) and self._is_valid(ask):
+            return float((float(bid) + float(ask)) / 2), "mid", delayed_flag
+        delayed_bid = getattr(ticker, "delayedBid", None)
+        delayed_ask = getattr(ticker, "delayedAsk", None)
+        if self._is_valid(delayed_bid) and self._is_valid(delayed_ask):
+            return float((float(delayed_bid) + float(delayed_ask)) / 2), "delayedMid", True
+        return None, None, delayed_flag
 
     def _best_price(self, ticker) -> tuple[Optional[float], Optional[str], bool]:
         delayed_flag = self._is_delayed(ticker)

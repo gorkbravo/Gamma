@@ -92,6 +92,9 @@
     { id: "3y", label: "3Y" },
     { id: "max", label: "Max" }
   ];
+  // La traza local no registra flujos de caja: sus cifras son de valor, no de rentabilidad.
+  const STORED_VALUE_NOTE =
+    "Measured on Gamma's local account-value snapshots. Deposits, withdrawals and transfers are not removed, so this is a change in value, not a return.";
 
   let chartMode: PortfolioChartMode = $portfolioPreferences.chartMode;
   let benchmarkSymbol = $portfolioPreferences.benchmarkSymbol;
@@ -678,8 +681,11 @@
                 : `Cash ${fmt(snapshot.total_cash)} ${currency}`}
             </small>
           </div>
-          <div class="metric">
-            <span>Stored Return</span>
+          <!-- GUA-20261202-14: la traza local guarda el valor de la cuenta sin flujos de caja, así que
+               primer/último punto mide un cambio de valor que incluye aportaciones y retiradas, no una
+               rentabilidad. El rótulo y la nota lo dicen. -->
+          <div class="metric" title={STORED_VALUE_NOTE}>
+            <span>Stored Value Change</span>
             <strong
               class:positive={(historyStats.totalReturn ?? 0) > 0}
               class:negative={(historyStats.totalReturn ?? 0) < 0}
@@ -689,7 +695,7 @@
             <small>
               {historyPoints.length < 2
                 ? `${historyPoints.length} local point${historyPoints.length === 1 ? "" : "s"} · two required`
-                : `${historyPoints.length} locally accumulated snapshots`}
+                : `${historyPoints.length} local snapshots · not flow-adjusted`}
             </small>
           </div>
         </div>
@@ -937,8 +943,8 @@
               {bookDiagnostics.worstPnl?.symbol ?? "No position P&L"}
             </strong>
           </div>
-          <div class="row">
-            <span>History Max DD</span>
+          <div class="row" title={STORED_VALUE_NOTE}>
+            <span>Stored Value Max DD</span>
             <strong class:negative={(historyStats.maxDrawdown ?? 0) < 0}>
               {historyStats.maxDrawdown == null ? "Two local points required" : pct(historyStats.maxDrawdown)}
             </strong>

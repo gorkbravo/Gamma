@@ -146,3 +146,75 @@ def test_fetch_fx_history_preserves_or_inverts_series_based_on_target_direction(
     assert eur_per_usd is not None
     assert float(usd_per_eur.iloc[0]) == 1.2
     assert float(eur_per_usd.iloc[0]) == 1 / 1.2
+
+
+class _FxSnapshotIB:
+    """IB falso para snapshots FX: devuelve siempre el mismo ticker y registra los tipos pedidos."""
+
+    def __init__(self, ticker) -> None:
+        self.ticker = ticker
+        self.market_data_types: list[int] = []
+        self.requests = 0
+        self.wrapper = SimpleNamespace(endTicker=lambda *_args, **_kwargs: None)
+
+    def isConnected(self) -> bool:
+        return True
+
+    def reqMarketDataType(self, market_data_type: int) -> None:
+        self.market_data_types.append(int(market_data_type))
+
+    def reqMktData(self, contract, snapshot=False):
+        self.requests += 1
+        return self.ticker
+
+    def sleep(self, _seconds: float) -> None:
+        return None
+
+
+def _fx_ticker(**fields):
+    base = {"bid": float("nan"), "ask": float("nan"), "last": float("nan"), "close": float("nan"), "marketDataType": 1}
+    base.update(fields)
+    return SimpleNamespace(**base)
+
+
+def test_fetch_fx_rate_uses_the_spread_midpoint_not_the_prior_close(tmp_path):
+    # GUA-20261202-12 (live 2026-12-02): IDEALPRO no publica "last" y el "close" (1.0858) es el
+    # cierre de la sesión anterior; el spot era el punto medio (~1.0837).
+    ib = _FxSnapshotIB(_fx_ticker(bid=1.08371, ask=1.08372, close=1.0858))
+    service = MarketDataService(
+        ib=ib,
+        cache=CacheService(base_dir=tmp_path / "cache", ttl_hours=24),
+        min_interval_seconds=0.0,
+        market_data_mode="auto",
+    )
+
+    usd_per_eur = service.fetch_fx_rate("USD", "EUR", timeout_seconds=0.05)
+    eur_per_usd = service.fetch_fx_rate("EUR", "USD", timeout_seconds=0.05)
+
+    assert usd_per_eur is not None and abs(usd_per_eur - 1.083715) < 1e-9
+    assert eur_per_usd is not None and abs(eur_per_usd - 1 / 1.083715) < 1e-9
+
+
+def test_fetch_fx_rate_with_only_a_prior_close_returns_no_spot(tmp_path):
+    ib = _FxSnapshotIB(_fx_ticker(close=1.0858))
+    service = MarketDataService(
+        ib=ib,
+        cache=CacheService(base_dir=tmp_path / "cache", ttl_hours=24),
+        min_interval_seconds=0.0,
+        market_data_mode="auto",
+    )
+
+    assert service.fetch_fx_rate("USD", "EUR", timeout_seconds=0.02) is None
+    # Se intentó en tiempo real y en diferido antes de rendirse, y se restauró el tipo en tiempo real.
+    assert ib.requests == 2
+    assert ib.market_data_types[-1] == 1
+
+
+def test_best_fx_price_accepts_a_delayed_spread_and_ignores_close():
+    service = MarketDataService(ib=None, cache=None, min_interval_seconds=0.0)
+
+    delayed = SimpleNamespace(delayedBid=1.1, delayedAsk=1.2, close=1.5, marketDataType=3)
+    assert service._best_fx_price(delayed) == (1.15, "delayedMid", True)
+    assert service._best_fx_price(_fx_ticker(close=1.5)) == (None, None, False)
+    # Las acciones siguen usando su selector: last antes que el punto medio.
+    assert service._best_price(_fx_ticker(last=10.0, bid=9.0, ask=11.0))[:2] == (10.0, "last")

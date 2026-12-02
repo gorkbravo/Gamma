@@ -262,6 +262,9 @@ class RiskService:
         r"^(?P<symbol>.+)_stk_(?P<currency>[a-z]{3})(?:_(?P<exchange>[a-z0-9]+))?_lookback_(?P<lookback>\d+)(?:--[0-9a-f]{64})?\.csv$",
         re.IGNORECASE,
     )
+    # MarketDataService guarda junto a cada serie de cierre un gemelo OHLCV con este prefijo de clave
+    # (``ohlcv_gld_stk_usd_…``); es el mismo instrumento, no un símbolo aparte.
+    _CACHE_OHLCV_KEY_PREFIX = "OHLCV_"
     _MAX_CACHED_EQUITY_FRONTIER_SYMBOLS = 160
     _MAX_DEPENDENCY_NETWORK_NODES = 120
     _DEPENDENCY_NETWORK_EDGE_TARGET = 260
@@ -2654,6 +2657,11 @@ class RiskService:
             if not match:
                 continue
             symbol = str(match.group("symbol") or "").strip().upper()
+            # GUA-20261202-13: sin quitar el prefijo, cada instrumento entraba dos veces (GLD y
+            # OHLCV_GLD; una posición, además, como OHLCV_<conId>) y la red de dependencias formaba un
+            # clúster de cada serie con su propio duplicado. El gemelo cae en la deduplicación de abajo.
+            if symbol.startswith(self._CACHE_OHLCV_KEY_PREFIX):
+                symbol = symbol[len(self._CACHE_OHLCV_KEY_PREFIX):]
             if not symbol or symbol.isdigit():
                 skipped_numeric += 1
                 continue

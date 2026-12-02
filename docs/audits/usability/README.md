@@ -4,6 +4,8 @@ Live product workflow audits and research-thread evaluations.
 
 ## Audits
 
+- [`gamma_portfolio_live_verification_2026-12-02.md`](./gamma_portfolio_live_verification_2026-12-02.md) (current): read-only live TWS smoke gate for Portfolio and live re-check of the Risk account / research-book switch, after the US close; snapshot, multi-session history, restart persistence and disconnect/reconnect reconcile with TWS, and source identity holds in all six Risk modes. Three P2s were fixed the same evening (EUR→USD at the prior close, stored value change shown as a return, duplicate dependency-network nodes); 4 P3s remain.
+
 - [`gamma_usability_findings_2026-12-02-options.md`](./gamma_usability_findings_2026-12-02-options.md) (current): live Options smoke test on SPY in the last twenty minutes of the US session; Max surface, linear-to-SSVI switch, probability slice, Straddle template with Net Theta, realized volatility and the read-only wording work, while a sparse expiry's flat strike extension fed the Term headline and the owned Greeks unmarked (1 P2, fixed the same evening).
 
 - [`gamma_usability_findings_2026-12-02-crypto.md`](./gamma_usability_findings_2026-12-02-crypto.md) (current): first usability audit of Crypto, live public providers without IBKR; market data, DEX reserves and the synthetic basket match CoinGecko and GeckoTerminal, while layer buckets were size tiers, narrative screens held three names per category and "AI" matched inside "BNB Chain" (3 P1, fixed the same day; 6 P2, 1 P3).
