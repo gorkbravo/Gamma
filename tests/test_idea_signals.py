@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from script_e5_fixtures import DATES, ParameterFixtureRuntime, e5_service
 from src.api.main import create_app
+from src.api.schemas.research_script import ResearchScriptRunListResponseModel
 from src.application import script_experiments
 from src.application.idea_service import IdeaCreateRequest, IdeaPatchRequest, IdeaService, IdeaTrackingSettingsRequest
 from src.application.idea_signals import IdeaSignalService, InstrumentMapping, SignalRequest, ValidationRequest
@@ -401,6 +402,23 @@ def test_script_signals_need_an_executed_run_and_mapped_instruments(tmp_path):
         signals.attach(idea_id, SignalRequest(source="script", output_kind="weights", run_id=run.run_id))
     with pytest.raises(IdeaValidationError, match="positions come from an import"):
         signals.attach(idea_id, SignalRequest(source="script", output_kind="positions", run_id=run.run_id))
+    assert service.get_idea(idea_id).trials == ()
+
+
+def test_an_incomplete_run_is_listed_with_its_reason_and_refused(tmp_path):
+    # GUA-20261124-11: el selector de Ideas desactiva una ejecución incompleta y muestra su motivo a partir del
+    # listado (`frontend/src/lib/idea-script-picker.ts` busca este aviso); el envío sigue rechazándola.
+    script_service, detail = e5_service(tmp_path / "unverified", ParameterFixtureRuntime(source_verified=False))
+    run = script_service.create_run(detail.script.script_id, ResearchScriptRunCreateRequest(parameters={"lookback": 5, "leverage": 1.0}))
+    assert run.status == "incomplete"
+    listed = ResearchScriptRunListResponseModel.from_domain(script_service.list_runs(detail.script.script_id)).model_dump(mode="json")
+    [item] = listed["items"]
+    assert item["status"] == "incomplete"
+    assert any("Exact-source association was not established" in warning for warning in item["warnings"])
+    clock, service, signals, tracker, idea_id = _setup(tmp_path, script_service=script_service, research_service=script_service.research_service)
+    clock.set(TUE_PM)
+    with pytest.raises(IdeaValidationError, match="ended incomplete; attach a completed run"):
+        signals.attach(idea_id, SignalRequest(source="script", output_kind="weights", run_id=run.run_id, instruments=SPY_MAP))
     assert service.get_idea(idea_id).trials == ()
 
 

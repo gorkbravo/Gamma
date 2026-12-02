@@ -73,9 +73,12 @@ def strategy_payload(lookback: int, leverage: float) -> dict:
 class ParameterFixtureRuntime(MockResearchScriptRuntime):
     """Deriva el artefacto de los parámetros entregados; registra lo recibido para las aserciones."""
 
-    def __init__(self, *, executed: bool = True, failing_points: set[str] | None = None):
+    def __init__(self, *, executed: bool = True, failing_points: set[str] | None = None, source_verified: bool = True):
         self.executed = executed
         self.failing_points = failing_points or set()
+        # False imita un runtime que no confirma el SHA-256 exacto del fuente: el servicio marca la ejecución
+        # como incompleta y retiene sus salidas (GUA-20261124-10).
+        self.source_verified = source_verified
         self.requests = []
 
     def capabilities(self):
@@ -96,7 +99,7 @@ class ParameterFixtureRuntime(MockResearchScriptRuntime):
                 filename="gamma_analytics.json", run_association_verified=True,
                 artifact_bytes=json.dumps(strategy_payload(int(params["lookback"]), float(params["leverage"]))).encode()))
         return replace(result, status=status, outputs=outputs, usage={**result.usage, "executed_code": self.executed},
-                       executed_source_sha256=request.source_sha256,
+                       executed_source_sha256=request.source_sha256 if self.source_verified else None,
                        warnings=["Deterministic E5 fixture: no Python was executed; outputs are derived from the parameters for gate testing."])
 
 

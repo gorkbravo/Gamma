@@ -35,9 +35,13 @@
     loadPickerRuns,
     loadPickerScripts,
     loadPickerSweeps,
+    runBlockReason,
     runOptionLabel,
+    runPickReason,
     runSelectable,
     sweepOptionLabel,
+    sweepPickReason,
+    sweepReadiness,
     type PickerRun,
     type PickerScript,
     type PickerSweep,
@@ -59,6 +63,7 @@
   let pickerRuns: PickerRun[] = [];
   let pickerSweeps: PickerSweep[] = [];
   let pickerScriptId = "";
+  let pickerRunsLoading = false;
   let pickerState: "idle" | "loading" | "ready" | "error" = "idle";
   let pickerError = "";
 
@@ -83,6 +88,7 @@
     pickerSweeps = [];
     scriptDraft = { ...scriptDraft, runId: "", sweepId: "" };
     if (!scriptId) return;
+    pickerRunsLoading = true;
     try {
       const [runs, sweeps] = await Promise.all([loadRuns(scriptId), loadSweeps(scriptId)]);
       if (pickerScriptId !== scriptId) return;
@@ -92,6 +98,8 @@
       if (first) scriptDraft = { ...scriptDraft, runId: first.run_id };
     } catch (failure) {
       pickerError = failure instanceof Error ? failure.message : String(failure);
+    } finally {
+      if (pickerScriptId === scriptId) pickerRunsLoading = false;
     }
   }
   let formOpen = false;
@@ -145,7 +153,15 @@
   $: effectiveValue = parsed.instrumentColumns.includes(importDraft.valueColumn) ? importDraft.valueColumn : (parsed.instrumentColumns[0] ?? "");
   $: importBuild = buildImportPayload({ ...importDraft, dateColumn: effectiveDate, valueColumn: effectiveValue });
   $: scriptBuild = buildScriptPayload(scriptDraft);
-  $: build = formSource === "import" ? importBuild : scriptBuild;
+  // GUA-20261124-11: con el listado delante, una ejecución o un barrido que Gamma rechazaría se explica
+  // antes de enviar (la puerta del servidor sigue siendo la autoridad).
+  $: pickerReason = formSource !== "script" || !pickerScripts.length
+    ? ""
+    : pickerError
+      ? "Gamma could not list the script's runs"
+      : runPickReason(pickerRuns, scriptDraft.runId, pickerRunsLoading) || sweepPickReason(pickerSweeps, pickerRuns, scriptDraft.sweepId);
+  $: anyRunSelectable = pickerRuns.some(runSelectable);
+  $: build = formSource === "import" ? importBuild : pickerReason ? { payload: null, reason: pickerReason } : scriptBuild;
   $: validationSeries = validation ? curveSeries(validation.oos_curve, "Out-of-sample") : [];
   $: suppliedSeries = signal?.supplied ? curveSeries(signal.supplied.curve, "Supplied") : [];
 
@@ -334,9 +350,11 @@
               <label class="field grow">
                 <span>Run</span>
                 <select class="form-control is-small" bind:value={scriptDraft.runId}>
-                  {#if !pickerRuns.length}<option value="">No runs yet</option>{/if}
+                  {#if pickerRunsLoading}<option value="">Loading…</option>
+                  {:else if !pickerRuns.length}<option value="">No runs yet</option>
+                  {:else if !anyRunSelectable}<option value="">No completed run</option>{/if}
                   {#each pickerRuns as run (run.run_id)}
-                    <option value={run.run_id} disabled={!runSelectable(run)}>{runOptionLabel(run)}</option>
+                    <option value={run.run_id} disabled={!runSelectable(run)} title={runBlockReason(run) ?? undefined}>{runOptionLabel(run)}</option>
                   {/each}
                 </select>
               </label>
@@ -365,7 +383,10 @@
               {#if pickerSweeps.length}
                 <select class="form-control is-small" bind:value={scriptDraft.sweepId}>
                   <option value="">None</option>
-                  {#each pickerSweeps as sweep (sweep.sweep_id)}<option value={sweep.sweep_id}>{sweepOptionLabel(sweep)}</option>{/each}
+                  {#each pickerSweeps as sweep (sweep.sweep_id)}
+                    {@const readiness = sweepReadiness(sweep, pickerRuns)}
+                    <option value={sweep.sweep_id} disabled={Boolean(readiness.reason)} title={readiness.reason ?? undefined}>{sweepOptionLabel(sweep, readiness)}</option>
+                  {/each}
                 </select>
               {:else}
                 <input class="form-control is-small" bind:value={scriptDraft.sweepId} placeholder="Optional · E5 sweep id of the same script" spellcheck="false" />
