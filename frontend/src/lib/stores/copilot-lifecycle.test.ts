@@ -214,6 +214,30 @@ describe("Copilot checkpoint 3 lifecycle stores", () => {
     expect(localStorage.getItem("gamma.copilot.session")).toBe("fallback-session");
   });
 
+  it("drops a selected thread that is not available without showing an error (GUA-20261105-12)", async () => {
+    // Hilo de demo con Gamma en modo real: el backend responde 404 y no hay otro hilo visible.
+    const fetchMock = vi.fn().mockImplementation((input: string | URL) => {
+      const url = new URL(String(input));
+      if (url.pathname.endsWith("/copilot/sessions/stale-session")) {
+        return Promise.resolve(
+          response({ detail: "This Copilot thread was created with demo data, so it is hidden while Gamma runs on live data." }, 404)
+        );
+      }
+      if (url.pathname.endsWith("/copilot/sessions")) {
+        return Promise.resolve(response([]));
+      }
+      throw new Error(`Unexpected request: ${url.pathname}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const loaded = await loadActiveCopilotSession();
+
+    expect(loaded).toBeNull();
+    expect(get(activeCopilotSession)).toBeNull();
+    expect(localStorage.getItem("gamma.copilot.session")).toBeNull();
+    expect(get(lastError)).toBe("");
+  });
+
   it.each(["research_agent", "research_operator"])("retries a persisted %s request with its original Options evidence and authority", async (role) => {
     const summary = session("retry-options", { active_domain: "iv" });
     localStorage.setItem("gamma.copilot.session", summary.session_id);

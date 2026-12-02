@@ -125,7 +125,11 @@ from src.models.copilot import (
     ResearchClaim,
     new_copilot_id,
 )
-from src.services.copilot_store import CopilotStore
+from src.services.copilot_store import (
+    DEMO_SESSION_HIDDEN_MESSAGE,
+    CopilotSessionModeError,
+    CopilotStore,
+)
 from src.services.copilot_evidence import resolve_result_evidence
 from src.models.macro import MacroMetricRecord, MacroSeriesHistory
 from src.models.news import NewsEventFeed, NewsEventItem
@@ -2193,6 +2197,10 @@ class CopilotService:
         *,
         role: str,
     ) -> tuple[CopilotResearchCardRequest, CopilotModelPolicyResolution]:
+        # Un hilo de demo no se continúa con datos reales: se rechaza antes de llamar al
+        # modelo, porque la conversación arrastraría su evidencia de demo (GUA-20261105-12).
+        if self.store is not None and self.store.session_hidden_in_current_mode(request.user_session_id):
+            raise CopilotSessionModeError(DEMO_SESSION_HIDDEN_MESSAGE)
         if self.model_policy.provider is not self.provider:
             # Tests and explicit runtime reconfiguration may replace the
             # provider adapter after service construction. Rebind the single

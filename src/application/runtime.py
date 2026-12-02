@@ -355,7 +355,12 @@ def build_runtime(
     saved_research_store = SavedResearchStore(base_dir=resolved_history_dir / "research")
     research_script_store = ResearchScriptStore(base_dir=resolved_history_dir / "research_scripts")
     research_script_runtime = _build_research_script_runtime()
-    copilot_store = CopilotStore(base_dir=resolved_history_dir / "copilot")
+    # El modo de datos queda en cada sesión: en modo real no se listan ni se continúan
+    # los hilos creados con datos de demo (GUA-20261105-12).
+    copilot_store = CopilotStore(
+        base_dir=resolved_history_dir / "copilot",
+        data_mode="demo" if mock_mode else "live",
+    )
     idea_store = IdeaStore(base_dir=resolved_history_dir / "ideas")
     idea_service = IdeaService(idea_store)
     risk_free_service = RiskFreeRateService(cache=cache)

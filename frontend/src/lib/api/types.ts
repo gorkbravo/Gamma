@@ -4218,6 +4218,8 @@ export interface CopilotSessionSummary {
   artifact_count: number;
   warnings: string[];
   archived_at: string | null;
+  // "demo" o "live" según el modo en que se creó; null en hilos anteriores a 2026-12-02.
+  data_mode?: "demo" | "live" | null;
 }
 
 export interface CopilotMutationApplyResult {

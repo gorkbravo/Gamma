@@ -31,6 +31,7 @@ from src.api.routes import (
     system_router,
 )
 from src.application.runtime import ApplicationRuntime, get_runtime
+from src.services.copilot_store import CopilotSessionModeError
 from src.services.fundamentals_adapters import SecIdentityMissingError
 
 
@@ -90,6 +91,8 @@ def create_app(runtime: ApplicationRuntime | None = None, *, session_token: str 
     # Sin identidad SEC no se llama a sec.gov: se responde 428 con un código estable para
     # que la interfaz ofrezca abrir el asistente en el paso de identidad.
     app.add_exception_handler(SecIdentityMissingError, _sec_identity_missing_response)
+    # Seguir en modo real un hilo creado con datos de demo: 409 con código estable.
+    app.add_exception_handler(CopilotSessionModeError, _copilot_session_mode_response)
     app.include_router(system_router)
     app.include_router(copilot_router)
     app.include_router(commodities_router)
@@ -113,6 +116,13 @@ async def _sec_identity_missing_response(_request, exc: Exception) -> GammaJSONR
     return GammaJSONResponse(
         status_code=428,
         content={"detail": str(exc), "code": getattr(exc, "code", "sec_identity_missing")},
+    )
+
+
+async def _copilot_session_mode_response(_request, exc: Exception) -> GammaJSONResponse:
+    return GammaJSONResponse(
+        status_code=409,
+        content={"detail": str(exc), "code": getattr(exc, "code", "copilot_session_demo_only")},
     )
 
 

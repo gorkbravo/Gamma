@@ -695,6 +695,9 @@ class CopilotSession:
     artifact_count: int = 0
     warnings: list[str] = field(default_factory=list)
     archived_at: datetime | None = None
+    # Modo de datos en que se creó la sesión: "demo" o "live". None en sesiones anteriores a
+    # 2026-12-02, cuyo modo el almacén infiere de sus turnos (GUA-20261105-12).
+    data_mode: str | None = None
 
 
 @dataclass(frozen=True)

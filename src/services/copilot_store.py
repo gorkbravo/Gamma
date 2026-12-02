@@ -82,9 +82,29 @@ class CopilotStoreConflictError(CopilotStoreError):
     pass
 
 
+DEMO_SESSION_HIDDEN_MESSAGE = (
+    "This Copilot thread was created with demo data, so it is hidden while Gamma runs on live data. "
+    "Start a new chat to ask about live data."
+)
+
+
+class CopilotSessionModeError(CopilotStoreError):
+    """Seguimiento en modo real sobre un hilo de demo (GUA-20261105-12): se rechaza antes de
+    llamar al modelo, porque la conversación arrastraría la evidencia de demo."""
+
+    code = "copilot_session_demo_only"
+
+
 class CopilotStore:
-    def __init__(self, base_dir: str | Path = "data/copilot") -> None:
+    def __init__(self, base_dir: str | Path = "data/copilot", *, data_mode: str | None = None) -> None:
         self.base_dir = Path(base_dir)
+        # "demo" o "live" según el runtime; None en pruebas y herramientas que no lo fijan.
+        # Las sesiones nuevas lo guardan y, en modo real, las de demo no se listan ni se
+        # continúan (GUA-20261105-12).
+        if data_mode not in (None, "demo", "live"):
+            raise ValueError(f"Unsupported Copilot data mode: {data_mode}")
+        self.data_mode = data_mode
+        self._legacy_mode_cache: dict[tuple[str, int], str | None] = {}
         self.sessions_dir = self.base_dir / "sessions"
         self.snapshots_dir = self.base_dir / "snapshots"
         self.turns_dir = self.base_dir / "turns"
@@ -118,6 +138,7 @@ class CopilotStore:
     def list_sessions(self, *, include_archived: bool = False, search: str | None = None) -> list[CopilotSession]:
         with self._lock:
             sessions = [item for path in self.sessions_dir.glob("*.json") if (item := self._load_session_path(path))]
+            sessions = [session for session in sessions if not self._hidden_in_current_mode_unlocked(session)]
         if not include_archived:
             sessions = [session for session in sessions if session.archived_at is None]
         query = str(search or "").strip().lower()
@@ -131,6 +152,42 @@ class CopilotStore:
                 or any(query in warning.lower() for warning in session.warnings)
             ]
         return sorted(sessions, key=lambda item: item.updated_at, reverse=True)
+
+    def session_hidden_in_current_mode(self, session_id: str | None) -> bool:
+        """True si la sesión es de demo y el runtime trabaja con datos reales."""
+        safe_id = self._safe_id(session_id) if session_id else ""
+        if not safe_id or self.data_mode != "live":
+            return False
+        with self._lock:
+            session = self._load_session_path(self.sessions_dir / f"{safe_id}.json")
+            return session is not None and self._hidden_in_current_mode_unlocked(session)
+
+    def effective_data_mode(self, session: CopilotSession) -> str | None:
+        with self._lock:
+            return self._effective_data_mode_unlocked(session)
+
+    def _hidden_in_current_mode_unlocked(self, session: CopilotSession) -> bool:
+        # Solo en modo real: una respuesta con datos reales no debe apoyarse en un hilo de
+        # demo. En demo se ven todos los hilos, como hasta ahora (decisión del 2026-12-02).
+        return self.data_mode == "live" and self._effective_data_mode_unlocked(session) == "demo"
+
+    def _effective_data_mode_unlocked(self, session: CopilotSession) -> str | None:
+        if session.data_mode is not None:
+            return session.data_mode
+        # Sesiones anteriores al campo: un turno respondido por el proveedor simulado o con
+        # fuentes simuladas (cartera de demo) delata el modo demo. Sin esas señales el modo
+        # es desconocido y la sesión se muestra.
+        cache_key = (session.session_id, session.turn_count)
+        if cache_key not in self._legacy_mode_cache:
+            inferred: str | None = None
+            for turn in self._load_turns_unlocked(session.session_id):
+                if turn.resolved_provider == "mock" or any(
+                    source.provider == "mock" for source in turn.result.sources
+                ):
+                    inferred = "demo"
+                    break
+            self._legacy_mode_cache[cache_key] = inferred
+        return self._legacy_mode_cache[cache_key]
 
     def get_session(self, session_id: str) -> CopilotSession | None:
         safe_id = self._safe_id(session_id)
@@ -168,6 +225,7 @@ class CopilotStore:
                 title=(str(title or "").strip() or "New Copilot Session")[:96],
                 created_at=now,
                 updated_at=now,
+                data_mode=self.data_mode,
             )
             self._write_json(session_path, self._session_to_json(session))
         return session
@@ -544,6 +602,7 @@ class CopilotStore:
                     title=self._session_title(title, domain, result, prompt),
                     created_at=now,
                     updated_at=now,
+                    data_mode=self.data_mode,
                 )
 
             snapshot = CopilotContextSnapshot(
@@ -641,6 +700,7 @@ class CopilotStore:
                 artifact_count=len(artifacts),
                 warnings=list(dict.fromkeys([*session.warnings, *result.warnings])),
                 archived_at=None,
+                data_mode=session.data_mode,
             )
             self._write_json(self.sessions_dir / f"{safe_session_id}.json", self._session_to_json(next_session))
             if prior_turn is None:
@@ -809,6 +869,7 @@ class CopilotStore:
                 artifact_count=session.artifact_count,
                 warnings=session.warnings,
                 archived_at=now,
+                data_mode=session.data_mode,
             )
             self._write_json(self.sessions_dir / f"{safe_session_id}.json", self._session_to_json(archived))
         return archived
@@ -836,6 +897,7 @@ class CopilotStore:
                 artifact_count=session.artifact_count,
                 warnings=session.warnings,
                 archived_at=None,
+                data_mode=session.data_mode,
             )
             self._write_json(self.sessions_dir / f"{safe_session_id}.json", self._session_to_json(restored))
         return restored
@@ -871,6 +933,7 @@ class CopilotStore:
                 artifact_count=session.artifact_count,
                 warnings=session.warnings,
                 archived_at=session.archived_at,
+                data_mode=session.data_mode,
             )
             self._write_json(self.sessions_dir / f"{safe_session_id}.json", self._session_to_json(renamed))
         return renamed
@@ -1414,6 +1477,7 @@ class CopilotStore:
             artifact_count=int(payload.get("artifact_count") or payload.get("memo_count") or 0),
             warnings=list(payload.get("warnings") or []),
             archived_at=self._parse_datetime(payload.get("archived_at")),
+            data_mode=payload.get("data_mode") if payload.get("data_mode") in ("demo", "live") else None,
         )
 
     def _load_snapshot_path(self, path: Path) -> CopilotContextSnapshot | None:
@@ -1994,6 +2058,7 @@ class CopilotStore:
             "artifact_count": session.artifact_count,
             "warnings": list(session.warnings),
             "archived_at": session.archived_at.isoformat() if session.archived_at else None,
+            "data_mode": session.data_mode,
         }
 
     @staticmethod
@@ -3098,6 +3163,7 @@ class CopilotStore:
             artifact_count=len(artifacts),
             warnings=session.warnings,
             archived_at=session.archived_at,
+            data_mode=session.data_mode,
         )
         self._write_json(
             self.sessions_dir / f"{session.session_id}.json",

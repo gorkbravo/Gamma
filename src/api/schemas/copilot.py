@@ -952,6 +952,7 @@ class CopilotSessionModel(BaseModel):
     artifact_count: int = 0
     warnings: list[str] = Field(default_factory=list)
     archived_at: datetime | None = None
+    data_mode: str | None = None
 
     @classmethod
     def from_domain(cls, row: CopilotSession) -> "CopilotSessionModel":

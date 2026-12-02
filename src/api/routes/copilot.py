@@ -42,7 +42,11 @@ from src.api.schemas.copilot import (
     CopilotTurnModel,
     CopilotWorkingAnalysisModel,
 )
-from src.services.copilot_store import CopilotStoreConflictError, CopilotStoreNotFoundError
+from src.services.copilot_store import (
+    DEMO_SESSION_HIDDEN_MESSAGE,
+    CopilotStoreConflictError,
+    CopilotStoreNotFoundError,
+)
 
 
 router = APIRouter(tags=["copilot"])
@@ -374,6 +378,9 @@ def get_copilot_session(session_id: str, request: Request) -> CopilotSessionDeta
     session = runtime.copilot_store.get_session(session_id)
     if session is None:
         raise HTTPException(status_code=404, detail=f"Copilot session not found: {session_id}")
+    # En modo real un hilo de demo no se abre: la interfaz pasa a otro hilo o a uno nuevo.
+    if runtime.copilot_store.session_hidden_in_current_mode(session_id):
+        raise HTTPException(status_code=404, detail=DEMO_SESSION_HIDDEN_MESSAGE)
     storage_status = runtime.copilot_service.storage_status()
     return CopilotSessionDetailModel(
         session=CopilotSessionModel.from_domain(session),

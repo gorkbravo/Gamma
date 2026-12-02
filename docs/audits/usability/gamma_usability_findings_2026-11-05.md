@@ -127,7 +127,7 @@ Thesis 1 as a trade:
 12. **P3 — GUA-20261105-12:**
     - One Options select (value "auto") has no accessible name.
     - Copilot threads from demo mode appear in the live session list. They carry the mock caveat, but a live follow-up continues the demo thread.
-    - Status: first item fixed on 2026-12-01. The select was the settings rail's Market Data mode, not an Options control. Its visible caption was a `<span>`, as were Base Currency, Theme and Data Figures; all four are now `<label for>` the select. The second item is open and needs a product decision (hide demo threads in live mode, or keep them visible but start a new live thread on follow-up).
+    - Status: first item fixed on 2026-12-01. The select was the settings rail's Market Data mode, not an Options control. Its visible caption was a `<span>`, as were Base Currency, Theme and Data Figures; all four are now `<label for>` the select. Second item fixed on 2026-12-02 (owner decision: hide demo threads in live mode). Sessions record the mode they were created in, and older threads count as demo when the mock Copilot provider answered them or they cite a `mock` source. In live mode those threads are neither listed nor opened (404), and a follow-up is refused before any model call (409, `copilot_session_demo_only`). Demo mode still lists every thread, and nothing is deleted. On the local data, 3 of 33 older threads are hidden in live mode. Details in the [Copilot plan](../../copilot_v2_tab_plan.md).
 
 ### Gaps
 
@@ -189,4 +189,4 @@ Thesis 1 as a trade:
 8. **GUA-20261105-8 to -11** — visual and state fixes. Status: Fixed (`499642c`, `0697257`, `e70d6e4`, `d296f6f`). Open for gamma-ui: whole-row tones in Risk's simple tables; the overlapping MC VaR and ES labels.
 
 **P3**
-9. **GUA-20261105-12** — the unnamed Options select; demo threads in live mode. Status: select fixed on 2026-12-01 (settings-rail labels); demo threads open, pending a product decision.
+9. **GUA-20261105-12** — the unnamed Options select; demo threads in live mode. Status: Fixed (select on 2026-12-01 with settings-rail labels; demo threads hidden in live mode on 2026-12-02).

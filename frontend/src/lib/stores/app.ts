@@ -5260,7 +5260,14 @@ export async function loadActiveCopilotSession() {
       }
     } else {
       clearActiveCopilotSessionState();
-      setError(error);
+      if (error instanceof Error && error.message.startsWith("404")) {
+        // Un hilo que ya no existe, o de demo con Gamma en modo real (GUA-20261105-12), no
+        // es un fallo: se suelta la selección y el espacio queda listo para un chat nuevo.
+        clearSelectedCopilotSessionId();
+        lastError.set("");
+      } else {
+        setError(error);
+      }
     }
     return null;
   }

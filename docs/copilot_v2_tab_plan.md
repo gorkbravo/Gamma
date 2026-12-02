@@ -2,7 +2,27 @@
 
 _Living planning document. Future agents should update the status checklist and decision log as implementation progresses._
 
-Last updated: 2026-12-01
+Last updated: 2026-12-02
+
+### Official guidance reviewed 2026-12-02 — Demo threads hidden in live mode (GUA-20261105-12)
+
+Fetched directly (no Developer Docs connector in this session): [conversation state](https://developers.openai.com/api/docs/guides/conversation-state), HTTP 200, no redirect. Review date: **2026-12-02**. Relevant points:
+
+- State is carried by the application (passing earlier items as input), by `previous_response_id`, or by a Conversations API object. Each continuation carries the earlier inputs and outputs forward, so earlier content influences later answers.
+- Nothing in the API ties a conversation to the data it was grounded on. That provenance is the application's job.
+- Stored responses are kept for 30 days by default; conversation objects and their items are not subject to that limit. Hiding a local session deletes nothing at the provider.
+
+**Problem.** The 2026-11-05 audit found threads created in demo mode in the live session list, and a live follow-up continued the demo thread. One store (`data/copilot`) serves both modes, and sessions did not record the mode they were created in.
+
+**Decision (owner, 2026-12-02): hide demo threads in live mode.**
+
+- `CopilotSession.data_mode` records `demo` or `live` when the session is created (`CopilotStore(data_mode=...)`, set by the runtime from `mock_mode`). Rename, archive, restore and later turns keep it.
+- Sessions stored before the field have no mode. They count as demo when a turn was answered by the mock Copilot provider or cites a source whose provider is `mock` (demo portfolio, demo option chains). Otherwise their mode is unknown and they stay visible. On the local data that check found 3 of 33 older threads: two answered by the mock provider and one Operator run on demo AAPL option chains.
+- In live mode, `GET /copilot/sessions` leaves demo threads out and `GET /copilot/sessions/{id}` answers 404 for them. `_prepare_request` (research card, Agent and Operator streams) refuses a turn on a demo thread before any model call, with `CopilotSessionModeError`, served as 409 and code `copilot_session_demo_only`. The frontend treats a 404 for the selected thread as a stale selection: it moves to the newest visible thread, or clears the selection with no error when there is none.
+- Demo mode still lists every thread, as before. Nothing is deleted, locally or at the provider, and switching back to demo shows the hidden threads again.
+- No tool, model, orchestration, provider-storage or permission change. Gamma's local session records remain the authority.
+
+**Verification.** `tests/test_copilot_demo_sessions.py` covers the stored mode surviving rename, archive, restore and new turns; the live and demo listings; the inference for older threads; and the routes (live list, 404 detail, 409 follow-up, no turn recorded). `copilot-lifecycle.test.ts` covers a hidden selected thread with no other thread to fall back to. Full backend and frontend suites pass. A live-mode backend on the real local data (no TWS) listed 30 of 33 threads. With a hidden thread left selected, the Copilot tab moved to a live thread with no error, and its sidebar showed the same 30 threads.
 
 ### Official guidance reviewed 2026-12-01 — SITREP rates table and linked-contract status in context (GUA-20261105-7, GUA-20261105-2)
 
