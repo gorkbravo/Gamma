@@ -169,7 +169,7 @@ Code: `frontend/src/lib/idea-script-picker.ts` and `frontend/src/components/Idea
 | Speed to insight | 7 | 8 | From the input bundle to a validated signal on an idea took about six minutes (each run 16–29 s), and the negative out-of-sample result is the first figure in the signal's header. |
 | Overall | 7 | 8 | The quant loop now closes in the UI and reaches an honest out-of-sample verdict. |
 
-**Verdict: no open P0 or P1, cross-tab workflow 8 and speed to insight 8, so I6's bar is met for the quant audit.** With the retail audit accepted on 2026-11-24, both I6 audits now meet the bar. The fix and this record are on `claude/ideas-quant-rescore-157783`, not yet merged into main.
+**Verdict: no open P0 or P1, cross-tab workflow 8 and speed to insight 8, so I6's bar is met for the quant audit.** With the retail audit accepted on 2026-11-24, both I6 audits now meet the bar. The fix and this record were merged into main on 2026-12-02 (merge commit 790fa36).
 
 ### API runs used
 
