@@ -1023,7 +1023,8 @@
       <tbody>
         {#if rows.length}
           {#each rows as row}
-            <tr class={toneClass(row.tone)}>{#each row.cells as cell}<td class:absent={cellValue(cell) === "N/A"}>{cellValue(cell)}</td>{/each}</tr>
+            <!-- El tono va solo a las celdas que llevan la señal, no al símbolo ni a la regla. -->
+            <tr>{#each row.cells as cell, index}<td class={row.toneCells?.includes(index) ? toneClass(row.tone) : ""} class:absent={cellValue(cell) === "N/A"}>{cellValue(cell)}</td>{/each}</tr>
           {/each}
         {:else}
           <tr class="empty-row"><td colspan={headers.length}>No rows available.</td></tr>

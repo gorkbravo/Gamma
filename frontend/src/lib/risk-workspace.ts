@@ -24,6 +24,9 @@ export interface RiskKpi {
 export interface RiskTableRow {
   cells: Array<string | number | null>;
   tone?: "positive" | "negative" | "warning" | "";
+  // Índices de las celdas que llevan el tono de la fila: el valor que dispara la señal,
+  // nunca el identificador ni el texto de la regla. Sin índices, ninguna celda se colorea.
+  toneCells?: number[];
 }
 
 export interface RiskWorkspaceModel {
@@ -457,16 +460,16 @@ function buildLargestMovers(holdings: HoldingRiskRow[]): RiskTableRow[] {
     .sort((left, right) => Math.abs(right.pnl ?? 0) - Math.abs(left.pnl ?? 0))
     .slice(0, 6)
     // A flat row (cash at 0 P&L) is neutral, not a gain (V6 live audit).
-    .map((row) => ({ cells: [row.symbol, formatCurrency(row.pnl), formatPercent(row.weight), row.qualityFlag], tone: row.pnl == null || row.pnl === 0 ? "" : row.pnl > 0 ? "positive" : "negative" }));
+    .map((row) => ({ cells: [row.symbol, formatCurrency(row.pnl), formatPercent(row.weight), row.qualityFlag], tone: row.pnl == null || row.pnl === 0 ? "" : row.pnl > 0 ? "positive" : "negative", toneCells: [1] }));
 }
 
 function buildConcentrationFlags(holdings: HoldingRiskRow[], breakdown: ExposureBreakdownRow[]): RiskTableRow[] {
   const rows: RiskTableRow[] = [];
   for (const holding of holdings.filter((row) => Math.abs(row.weight ?? 0) >= 0.1).slice(0, 5)) {
-    rows.push({ cells: ["Position", holding.symbol, formatPercent(holding.weight), "Weight above 10%"], tone: "warning" });
+    rows.push({ cells: ["Position", holding.symbol, formatPercent(holding.weight), "Weight above 10%"], tone: "warning", toneCells: [2] });
   }
   for (const exposure of breakdown.filter((row) => Math.abs(row.weight) >= 0.35).slice(0, 3)) {
-    rows.push({ cells: ["Category", exposure.category, formatPercent(exposure.weight), "Category above 35%"], tone: "warning" });
+    rows.push({ cells: ["Category", exposure.category, formatPercent(exposure.weight), "Category above 35%"], tone: "warning", toneCells: [2] });
   }
   return rows;
 }
@@ -542,7 +545,11 @@ function buildWorstReturns(points: TimeSeriesPoint[], benchmark: TimeSeriesPoint
     .slice(0, 8)
     .map((point) => {
       const bench = benchmarkMap.get(point.timestamp) ?? null;
-      return { cells: [shortDate(point.timestamp), formatPercent(point.value), formatPercent(bench), formatPercent(bench == null ? null : point.value - bench), "Position attribution unavailable"], tone: "negative" };
+      return {
+        cells: [shortDate(point.timestamp), formatPercent(point.value), formatPercent(bench), formatPercent(bench == null ? null : point.value - bench), "Position attribution unavailable"],
+        tone: point.value < 0 ? "negative" as const : "" as const,
+        toneCells: [1],
+      };
     });
 }
 
@@ -550,11 +557,12 @@ function buildPositionDrawdownContributions(holdings: HoldingRiskRow[]): RiskTab
   return holdings.slice(0, 8).map((holding) => ({
     cells: [holding.symbol, UNKNOWN, formatPercent(holding.weight), formatPercent(holding.riskContribution)],
     tone: holding.riskContribution != null && holding.riskContribution > 0.15 ? "warning" : "",
+    toneCells: [3],
   }));
 }
 
 function buildUnavailableRows(messages: string[]): RiskTableRow[] {
-  return messages.map((message) => ({ cells: [message], tone: "warning" }));
+  return messages.map((message) => ({ cells: [message], tone: "warning", toneCells: [] }));
 }
 
 function buildCorrelationMatrix(matrix: RiskCorrelationMatrix | null | undefined): RiskCorrelationMatrixView {
@@ -607,6 +615,7 @@ function buildCorrelatedPairs(matrix: RiskCorrelationMatrixView): RiskTableRow[]
         Math.abs(cell.correlation) >= 0.75 ? "Cluster watch" : "Diversifying",
       ],
       tone: Math.abs(cell.correlation) >= 0.75 ? "warning" as const : "" as const,
+      toneCells: [1],
     }));
   return pairs.length ? pairs : buildUnavailableRows(["Run a risk pass with at least two covered assets to populate pairwise correlations."]);
 }
@@ -625,6 +634,7 @@ function buildDependencyClusterRows(network: RiskDependencyNetwork | null): Risk
       cluster.central_symbols.slice(0, 4).join(", ") || UNKNOWN,
     ],
     tone: cluster.portfolio_weight >= 0.35 ? "warning" : "",
+    toneCells: [2],
   }));
 }
 
@@ -651,13 +661,14 @@ function buildDependencyNeighborRows(network: RiskDependencyNetwork | null): Ris
           formatNumber(otherNode.centrality, 2),
         ],
         tone: edge.strength >= 0.25 ? "warning" as const : "" as const,
+        toneCells: [2],
         strength: edge.strength,
       };
     })
     .filter((row): row is RiskTableRow & { strength: number } => row !== null)
     .sort((left, right) => right.strength - left.strength)
     .slice(0, 12)
-    .map((row) => ({ cells: row.cells, tone: row.tone }));
+    .map((row) => ({ cells: row.cells, tone: row.tone, toneCells: row.toneCells }));
   return rows.length ? rows : buildUnavailableRows(["No non-held neighbors link directly to current portfolio names."]);
 }
 
@@ -668,8 +679,9 @@ function buildDiversificationWarnings(holdings: HoldingRiskRow[], breakdown: Exp
     .map((row) => ({
       cells: [row.category, holdings.filter((holding) => holding.assetClass === row.category).map((holding) => holding.symbol).slice(0, 4).join(", "), formatPercent(row.weight), UNKNOWN, formatPercent(row.volatilityContribution)],
       tone: "warning" as const,
+      toneCells: [2],
     }));
-  if ((result?.metrics.correlation ?? 0) > 0.8) rows.unshift({ cells: ["Benchmark cluster", "Portfolio aggregate", UNKNOWN, formatNumber(result?.metrics.correlation, 2), "High benchmark sensitivity"], tone: "warning" });
+  if ((result?.metrics.correlation ?? 0) > 0.8) rows.unshift({ cells: ["Benchmark cluster", "Portfolio aggregate", UNKNOWN, formatNumber(result?.metrics.correlation, 2), "High benchmark sensitivity"], tone: "warning", toneCells: [3] });
   return [...networkRows, ...rows];
 }
 
@@ -689,6 +701,7 @@ function buildNetworkConcentrationWarnings(network: RiskDependencyNetwork | null
         `${cluster.portfolio_node_count} held names`,
       ],
       tone: cluster.portfolio_weight >= 0.35 ? "warning" as const : "" as const,
+      toneCells: [2],
     }));
 }
 
@@ -755,6 +768,7 @@ function buildRegimeRows(regimes: RiskRegimeStats[], portfolioValue: number | nu
       formatNumber(row.benchmark_correlation, 2),
     ],
     tone: row.regime === "stressed" ? "warning" as const : "" as const,
+    toneCells: [2],
   }));
 }
 
@@ -769,6 +783,7 @@ function buildBetaShockRows(beta: number | null, portfolioValue: number | null, 
         formatCurrency(estimate != null && portfolioValue != null ? estimate * portfolioValue : null, baseCurrency),
       ],
       tone: estimate != null && estimate < 0 ? "negative" as const : "" as const,
+      toneCells: [1, 2],
     };
   });
 }

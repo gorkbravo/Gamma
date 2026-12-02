@@ -122,7 +122,7 @@ Thesis 1 as a trade:
    - Status: Fixed on 2026-12-01. The SITREP context carries the table (Treasury curve with current, prior and change; policy metrics; provider and retrieval time), the policy-path headline and the linked policy contracts with their status. A missing or empty table carries a reason instead of disappearing. Macro's Rates & Policy context gained the curve as well. No new tool. Decision and official-guidance review in the [Copilot plan](../../copilot_v2_tab_plan.md).
 8. **P2 visual — GUA-20261105-8: the Commodities momentum/roll scatter stretched a 360×110 viewBox** (distorted labels, clipped y title; also on main). Status: Fixed in `499642c`.
 9. **P2 visual — GUA-20261105-9: three Sitrep empty states were still in capitals.** Status: Fixed in `0697257`.
-10. **P2 visual — GUA-20261105-10: Risk › Largest Movers toned flat rows (cash at 0 P&L) as gains.** Status: Fixed in `e70d6e4`. Still open (gamma-ui): Risk's simple tables tone whole rows, identifiers included, and the MC VaR and ES labels overlap in the terminal distribution.
+10. **P2 visual — GUA-20261105-10: Risk › Largest Movers toned flat rows (cash at 0 P&L) as gains.** Status: Fixed in `e70d6e4`. The two follow-ups were closed on 2026-12-02. Risk's simple tables now tone only the cell that carries the signal: P&L, the weight over its threshold, the correlation or the portfolio return. Symbols, types and rule text stay neutral, and "unavailable" guidance rows carry no colour. The terminal distribution draws in pixels instead of stretching a 640-wide viewBox. Each marker label goes on the side of its line that crosses no other marker line, and drops to a second row only when neither side fits. At 676 px with the lines 30 px apart, "MC ES" now sits left of its line and "MC VaR" right of its own, in both themes.
 11. **P2 — GUA-20261105-11: the Macro FX charts read "Loading FX data" for good** when the IBKR history comes back empty (checked at 20, 60 and 120 s without TWS). Status: Fixed in `d296f6f` ("FX history unavailable").
 12. **P3 — GUA-20261105-12:**
     - One Options select (value "auto") has no accessible name.
@@ -186,7 +186,7 @@ Thesis 1 as a trade:
 5. **GUA-20261105-5** — contract detail refresh. Status: Fixed on 2026-12-01 (Refresh reaches the contract, contract-level Refresh, top-bar Refresh keeps the filters, late selections ignored).
 6. **GUA-20261105-6** — ladder methodology. Status: Fixed on 2026-12-01 (tenor-consistent ladder from the full calendar; FOMC parser fixed for the new page markup).
 7. **GUA-20261105-7** — the Rates table in Copilot's Sitrep context. Status: Fixed on 2026-12-01 (table, path headline and linked contracts in the SITREP context).
-8. **GUA-20261105-8 to -11** — visual and state fixes. Status: Fixed (`499642c`, `0697257`, `e70d6e4`, `d296f6f`). Open for gamma-ui: whole-row tones in Risk's simple tables; the overlapping MC VaR and ES labels.
+8. **GUA-20261105-8 to -11** — visual and state fixes. Status: Fixed (`499642c`, `0697257`, `e70d6e4`, `d296f6f`; the Risk row tones and the MC VaR and ES labels on 2026-12-02).
 
 **P3**
 9. **GUA-20261105-12** — the unnamed Options select; demo threads in live mode. Status: Fixed (select on 2026-12-01 with settings-rail labels; demo threads hidden in live mode on 2026-12-02).

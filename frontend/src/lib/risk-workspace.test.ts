@@ -238,6 +238,33 @@ describe("risk workspace view-model", () => {
     expect(Object.entries(tones).filter(([symbol]) => symbol !== "AAPL" && symbol !== "MSFT").map(([, tone]) => tone)).toEqual([""]);
   });
 
+  it("tones only the value cell that carries the signal (GUA-20261105-10)", () => {
+    const model = buildRiskWorkspaceModel(snapshot, riskResult, {
+      sourceScope: "portfolio",
+      benchmarkSymbol: "SPY",
+      returnFrequency: "daily",
+    });
+
+    // Largest movers: el P&L, no el símbolo, el peso ni el indicador de calidad.
+    expect(model.largestMovers.every((row) => JSON.stringify(row.toneCells) === "[1]")).toBe(true);
+    // Concentration flags: el peso que supera el umbral, no el nombre ni el texto de la regla.
+    expect(model.concentrationFlags.length).toBeGreaterThan(0);
+    for (const row of model.concentrationFlags) {
+      expect(row.tone).toBe("warning");
+      expect(row.toneCells).toEqual([2]);
+      expect(String(row.cells[3])).toMatch(/above/);
+    }
+    // Worst returns: la rentabilidad de la cartera, con su propio signo.
+    for (const row of model.worstReturns.filter((item) => item.cells.length > 1)) {
+      expect(row.toneCells).toEqual([1]);
+      expect(row.tone).toBe(String(row.cells[1]).startsWith("-") ? "negative" : "");
+    }
+    // Una fila de "no disponible" es guía, no un dato: ninguna celda lleva color.
+    for (const row of [...model.dependencyClusterRows, ...model.dependencyNeighborRows].filter((item) => item.cells.length === 1)) {
+      expect(row.toneCells).toEqual([]);
+    }
+  });
+
   it("splits the historical expected shortfall across positions", () => {
     const withEs: RiskResult = {
       ...riskResult,

@@ -607,7 +607,7 @@ Also open, frontend, from the report: the contract page keeps an old detail afte
 
 - The three frontend findings from the report, and the contract status in the Copilot context (GUA-20261105-2).
 - Options in session: both audit blocks were outside US market hours.
-- Risk's simple tables tone whole rows, so identifiers and rule text take the signal colour; the MC VaR and ES labels overlap in the terminal distribution.
+- ~~Risk's simple tables tone whole rows, so identifiers and rule text take the signal colour; the MC VaR and ES labels overlap in the terminal distribution.~~ Closed on 2026-12-02. Rows name the cells that carry their tone (`RiskTableRow.toneCells`). `DistributionChart` draws in pixels and places marker labels with `lib/distribution-labels.ts`.
 - Equity Research and Strategy Lab show little in demo mode (an N/A treemap, an empty composer result), so their site captures are thin; the page does not use them.
 
 ## Doctrine rewrite map (V5)
