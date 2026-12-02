@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -77,13 +78,23 @@ class CryptoNarrativeBasketModel(BaseModel):
     retrieved_at: datetime | None = None
     origin: str
     transformation_note: str | None = None
+    # "category_members": la pertenencia sale de la lista de la categoría; "top_tokens": solo de sus tres nombres.
+    membership_basis: Literal["category_members", "top_tokens"] = "top_tokens"
+    member_count: int | None = None
+    member_list_capped: bool = False
+    members_retrieved_at: datetime | None = None
 
     @classmethod
     def from_domain(cls, row: CryptoNarrativeBasketRecord) -> "CryptoNarrativeBasketModel":
+        # La lista de ids se queda en el servidor; al cliente le basta con la base y el recuento.
+        fields = {key: value for key, value in row.__dict__.items() if key != "member_token_ids"}
+        has_members = row.member_token_ids is not None
         return cls(
             **{
-                **row.__dict__,
+                **fields,
                 "top_tokens": [CryptoBasketConstituentModel.from_domain(item) for item in row.top_tokens],
+                "membership_basis": "category_members" if has_members else "top_tokens",
+                "member_count": len(row.member_token_ids) if row.member_token_ids is not None else None,
             }
         )
 

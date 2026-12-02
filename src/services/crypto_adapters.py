@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
 from urllib.parse import urlencode
@@ -28,16 +29,26 @@ _DETAIL_CACHE_AGE = timedelta(minutes=20)
 _HISTORY_CACHE_AGE = timedelta(hours=6)
 _NARRATIVE_CACHE_AGE = timedelta(hours=4)
 _NETWORK_CACHE_AGE = timedelta(days=30)
+# La lista de miembros de una categoría cambia despacio, así que se guarda un día.
+_CATEGORY_MEMBER_CACHE_AGE = timedelta(hours=24)
+# CoinGecko devuelve como mucho 250 filas por página: una lista de 250 está recortada.
+_CATEGORY_MEMBER_PAGE_SIZE = 250
+# Sin clave, la API pública de CoinGecko responde 429 tras unas cinco llamadas seguidas
+# (comprobado el 2026-12-02), así que cada carga pide como mucho dos listas de miembros nuevas.
+_PUBLIC_MEMBER_FETCH_BUDGET = 2
 
-_PREFERRED_NARRATIVES: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("Layer 1", ("layer 1", "layer-1", "l1")),
-    ("Layer 2", ("layer 2", "layer-2", "l2")),
-    ("Layer 3", ("layer 3", "layer-3", "l3")),
-    ("DeFi", ("decentralized finance", "defi")),
-    ("AI", ("artificial intelligence", "ai")),
-    ("DePIN", ("depin",)),
-    ("Gaming", ("gaming", "gamefi")),
-    ("Meme", ("meme", "memecoin")),
+# Cada narrativa apunta a una categoría concreta de CoinGecko por su id. Las palabras clave solo
+# sirven de respaldo si el id desaparece, y se comparan como palabras completas: con subcadenas,
+# "ai" encajaba dentro de "chain" (GUA-20261202-3).
+_PREFERRED_NARRATIVES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("Layer 1", "layer-1", ("layer 1", "l1")),
+    ("Layer 2", "layer-2", ("layer 2", "l2")),
+    ("Layer 3", "layer-3-l3", ("layer 3", "l3")),
+    ("DeFi", "decentralized-finance-defi", ("decentralized finance", "defi")),
+    ("AI", "artificial-intelligence", ("artificial intelligence", "ai")),
+    ("DePIN", "depin", ("depin",)),
+    ("Gaming", "gaming", ("gaming", "gamefi")),
+    ("Meme", "meme-token", ("meme", "memecoin")),
 )
 
 
@@ -244,7 +255,14 @@ class CoinGeckoAdapter:
         *,
         force_refresh: bool = False,
         token_index: dict[str, CryptoTokenRecord] | None = None,
+        priority_labels: tuple[str, ...] = (),
+        member_fetch_budget: int | None = None,
     ) -> list[CryptoNarrativeBasketRecord]:
+        """Cestas narrativas de CoinGecko con la lista de miembros de cada categoría cuando está disponible.
+
+        `priority_labels` adelanta esas narrativas (la del filtro activo) en la carga de miembros, y
+        `member_fetch_budget` limita cuántas listas nuevas se piden en esta llamada (None: el valor por defecto).
+        """
         cache_key = self.cache.make_key("crypto", self.provider, "categories")
         payload, retrieved_at = self._fetch_cached_json(
             cache_key,
@@ -256,8 +274,8 @@ class CoinGeckoAdapter:
         categories = payload if isinstance(payload, list) else []
         selected: list[dict[str, Any]] = []
         seen_ids: set[str] = set()
-        for label, keywords in _PREFERRED_NARRATIVES:
-            match = _match_category(categories, keywords)
+        for label, category_id, keywords in _PREFERRED_NARRATIVES:
+            match = _match_category(categories, category_id, keywords)
             if not match:
                 continue
             category_id = str(match.get("id") or "").strip()
@@ -283,7 +301,11 @@ class CoinGeckoAdapter:
                         token_id=top_id,
                         name=token.name if token is not None else _prettify_identifier(top_id),
                         symbol=token.symbol.upper() if token is not None else None,
-                        image_url=token.image_url if token is not None else str(top_images[index] or "") or None,
+                        image_url=(
+                            token.image_url
+                            if token is not None
+                            else (str(top_images[index] or "") or None if index < len(top_images) else None)
+                        ),
                     )
                 )
             rows.append(
@@ -299,11 +321,107 @@ class CoinGeckoAdapter:
                     retrieved_at=retrieved_at,
                     origin="coingecko.coins.categories",
                     transformation_note=(
-                        "Gamma-selected narrative baskets map broad research labels onto CoinGecko category records via keyword matching."
+                        "Gamma-selected narrative baskets map broad research labels onto CoinGecko category records by "
+                        "category id; membership comes from the category's own member list (its top 250 by market cap) "
+                        "once that list has loaded."
                     ),
                 )
             )
-        return rows
+        return self._attach_category_members(
+            rows,
+            priority_labels=priority_labels,
+            budget=member_fetch_budget,
+        )
+
+    def _attach_category_members(
+        self,
+        rows: list[CryptoNarrativeBasketRecord],
+        *,
+        priority_labels: tuple[str, ...],
+        budget: int | None,
+    ) -> list[CryptoNarrativeBasketRecord]:
+        """Añade a cada cesta los miembros de su categoría (GUA-20261202-2).
+
+        `top_3_coins_id` solo trae tres nombres por categoría, así que la pertenencia sale de
+        `/coins/markets?category=...`. Sin clave se piden pocas listas por carga y se para al primer
+        fallo (casi siempre un 429): una cesta sin lista conserva solo sus tres nombres y el servicio
+        lo avisa. Las listas no se vuelven a pedir al refrescar: cambian despacio y gastan cuota.
+        """
+        remaining = budget if budget is not None else (len(rows) if self.api_key else _PUBLIC_MEMBER_FETCH_BUDGET)
+        # Primero la narrativa filtrada, después las capas (el mapa de capas depende de ellas).
+        priority = [_normalize_text(label) for label in priority_labels if label]
+        priority += [key for key in ("layer 1", "layer 2", "layer 3") if key not in priority]
+
+        def load_order(item: tuple[int, CryptoNarrativeBasketRecord]) -> tuple[int, int]:
+            index, row = item
+            key = _normalize_text(row.label)
+            return (priority.index(key) if key in priority else len(priority), index)
+
+        updated = list(rows)
+        fetch_failed = False
+        for index, row in sorted(enumerate(rows), key=load_order):
+            if not row.basket_id:
+                continue
+            allow_fetch = remaining > 0 and not fetch_failed
+            member_ids, members_retrieved_at, status = self._category_member_ids(row.basket_id, allow_fetch=allow_fetch)
+            if status in {"fetched", "failed"}:
+                remaining -= 1
+            if status == "failed":
+                fetch_failed = True
+            if member_ids is None:
+                continue
+            updated[index] = replace(
+                row,
+                member_token_ids=frozenset(member_ids),
+                members_retrieved_at=members_retrieved_at,
+                member_list_capped=len(member_ids) >= _CATEGORY_MEMBER_PAGE_SIZE,
+            )
+        return updated
+
+    def _category_member_ids(
+        self,
+        category_id: str,
+        *,
+        allow_fetch: bool,
+    ) -> tuple[list[str] | None, datetime | None, str]:
+        """Ids de los miembros de una categoría y su estado: cached, fetched, failed o skipped."""
+        cache_key = self.cache.make_key("crypto", self.provider, "category_members", category_id)
+        fresh = self._cached_payload(cache_key, max_age=_CATEGORY_MEMBER_CACHE_AGE)
+        if fresh is not None and isinstance(fresh[0], list):
+            return fresh[0], fresh[1], "cached"
+        status = "skipped"
+        if allow_fetch:
+            try:
+                payload = self.fetch_json(
+                    f"{self._base_url}/coins/markets",
+                    {
+                        "vs_currency": "usd",
+                        "category": category_id,
+                        "order": "market_cap_desc",
+                        "per_page": _CATEGORY_MEMBER_PAGE_SIZE,
+                        "page": 1,
+                        "sparkline": "false",
+                    },
+                    self._headers(),
+                )
+            except Exception:
+                status = "failed"
+            else:
+                if isinstance(payload, list):
+                    member_ids = [
+                        str(item.get("id") or "").strip()
+                        for item in payload
+                        if isinstance(item, dict) and str(item.get("id") or "").strip()
+                    ]
+                    retrieved_at = ensure_utc(now_utc()) or datetime.now(timezone.utc)
+                    # Solo se guardan los ids: la fila de mercado completa ya llega por otra ruta.
+                    self.cache.set_json(cache_key, {"retrieved_at": retrieved_at.isoformat(), "payload": member_ids})
+                    return member_ids, retrieved_at, "fetched"
+                status = "failed"
+        stale = self._cached_payload(cache_key, max_age=_STALE_FALLBACK_AGE)
+        if stale is not None and isinstance(stale[0], list):
+            return stale[0], stale[1], status
+        return None, None, status
 
     def _load_market_rows(
         self,
@@ -338,21 +456,15 @@ class CoinGeckoAdapter:
         max_age: timedelta,
     ) -> tuple[Any, datetime]:
         if not force_refresh:
-            cached = self.cache.get_json_entry(cache_key, max_age=max_age)
-            if isinstance(cached, dict) and isinstance(cached.get("value"), dict):
-                value = cached["value"]
-                if "payload" in value and "retrieved_at" in value:
-                    retrieved_at = _parse_datetime(value.get("retrieved_at")) or ensure_utc(now_utc())
-                    return value.get("payload"), retrieved_at
+            cached = self._cached_payload(cache_key, max_age=max_age)
+            if cached is not None:
+                return cached
         try:
             payload = self.fetch_json(url, params, self._headers())
         except Exception:
-            cached = self.cache.get_json_entry(cache_key, max_age=_STALE_FALLBACK_AGE)
-            if isinstance(cached, dict) and isinstance(cached.get("value"), dict):
-                value = cached["value"]
-                if "payload" in value and "retrieved_at" in value:
-                    retrieved_at = _parse_datetime(value.get("retrieved_at")) or ensure_utc(now_utc())
-                    return value.get("payload"), retrieved_at
+            cached = self._cached_payload(cache_key, max_age=_STALE_FALLBACK_AGE)
+            if cached is not None:
+                return cached
             raise
         retrieved_at = ensure_utc(now_utc()) or datetime.now(timezone.utc)
         self.cache.set_json(
@@ -363,6 +475,16 @@ class CoinGeckoAdapter:
             },
         )
         return payload, retrieved_at
+
+    def _cached_payload(self, cache_key: str, *, max_age: timedelta) -> tuple[Any, datetime] | None:
+        """Carga útil guardada y su hora de obtención, si la entrada existe y no supera `max_age`."""
+        cached = self.cache.get_json_entry(cache_key, max_age=max_age)
+        if isinstance(cached, dict) and isinstance(cached.get("value"), dict):
+            value = cached["value"]
+            if "payload" in value and "retrieved_at" in value:
+                retrieved_at = _parse_datetime(value.get("retrieved_at")) or ensure_utc(now_utc())
+                return value.get("payload"), retrieved_at
+        return None
 
     def _headers(self) -> dict[str, str]:
         if not self.api_key:
@@ -731,14 +853,26 @@ class GeckoTerminalAdapter:
         return pools
 
 
-def _match_category(categories: list[dict[str, Any]], keywords: tuple[str, ...]) -> dict[str, Any] | None:
-    for category in categories:
-        if not isinstance(category, dict):
-            continue
+def _match_category(
+    categories: list[dict[str, Any]],
+    category_id: str,
+    keywords: tuple[str, ...],
+) -> dict[str, Any] | None:
+    """Categoría de una narrativa: primero por id exacto y, si falta, por palabras clave completas."""
+    rows = [category for category in categories if isinstance(category, dict)]
+    for category in rows:
+        if str(category.get("id") or "").strip() == category_id:
+            return category
+    for category in rows:
         haystack = _normalize_text(" ".join([str(category.get("id") or ""), str(category.get("name") or "")]))
-        if any(_normalize_text(keyword) in haystack for keyword in keywords):
+        if any(_contains_phrase(haystack, _normalize_text(keyword)) for keyword in keywords):
             return category
     return None
+
+
+def _contains_phrase(text: str, phrase: str) -> bool:
+    """True si `phrase` aparece como palabras completas en `text` (ambos ya normalizados)."""
+    return bool(phrase) and f" {phrase} " in f" {text} "
 
 
 def _primary_contract_address(

@@ -138,7 +138,11 @@ function makeWorkspace(): CryptoWorkspaceResponse {
         source_provider: "coingecko",
         retrieved_at: "2026-04-08T17:00:00Z",
         origin: "coingecko.categories",
-        transformation_note: null
+        transformation_note: null,
+        membership_basis: "top_tokens",
+        member_count: null,
+        member_list_capped: false,
+        members_retrieved_at: null
       },
       {
         basket_id: "layer-2",
@@ -151,7 +155,11 @@ function makeWorkspace(): CryptoWorkspaceResponse {
         source_provider: "coingecko",
         retrieved_at: "2026-04-08T17:00:00Z",
         origin: "coingecko.categories",
-        transformation_note: null
+        transformation_note: null,
+        membership_basis: "top_tokens",
+        member_count: null,
+        member_list_capped: false,
+        members_retrieved_at: null
       }
     ],
     warnings: []

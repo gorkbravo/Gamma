@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import replace
 from datetime import date, datetime, time
 from typing import Iterable
@@ -24,10 +25,12 @@ from src.models.crypto import (
 from src.services.crypto_adapters import CoinGeckoAdapter, GeckoTerminalAdapter
 
 
+# Palabras clave por narrativa, ya en forma de palabras (ver `_word_text`). Se comparan como
+# palabras completas con las categorías del token: "ai" no debe encajar en "chain" (GUA-20261202-3).
 _NARRATIVE_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "layer 1": ("layer 1", "layer-1", "l1"),
-    "layer 2": ("layer 2", "layer-2", "l2"),
-    "layer 3": ("layer 3", "layer-3", "l3"),
+    "layer 1": ("layer 1", "l1"),
+    "layer 2": ("layer 2", "l2"),
+    "layer 3": ("layer 3", "l3"),
     "defi": ("defi", "decentralized finance"),
     "ai": ("ai", "artificial intelligence"),
     "depin": ("depin",),
@@ -69,23 +72,6 @@ _FALLBACK_LAYER_3_IDS = {
     "orbs",
 }
 
-_STABLECOIN_SYMBOLS = {
-    "dai",
-    "fdusd",
-    "frax",
-    "gusd",
-    "pyusd",
-    "rlusd",
-    "tusd",
-    "usdc",
-    "usdd",
-    "usde",
-    "usdp",
-    "usds",
-    "usdt",
-    "usd1",
-}
-
 
 class CryptoService:
     def __init__(
@@ -117,10 +103,13 @@ class CryptoService:
         enriched_rows = [self._attach_network(row, network_map) for row in rows if row.token_id]
         token_index = {row.token_id: row for row in enriched_rows}
 
+        # La pantalla es la única que pide listas de miembros nuevas, empezando por la narrativa filtrada.
         narratives = self._load_narratives(
             force_refresh=request.force_refresh,
             token_index=token_index,
             warnings=warnings,
+            priority_labels=(request.narrative,) if request.narrative else (),
+            member_fetch_budget=None,
         )
 
         visible_rows = [
@@ -554,17 +543,27 @@ class CryptoService:
         force_refresh: bool,
         token_index: dict[str, CryptoTokenRecord] | None,
         warnings: list[str] | None,
+        priority_labels: tuple[str, ...] = (),
+        member_fetch_budget: int | None = 0,
     ) -> list[CryptoNarrativeBasketRecord]:
+        """Cestas narrativas; fuera de la pantalla (`member_fetch_budget` 0) solo se usan listas ya guardadas.
+
+        Así el detalle, las comparaciones y la búsqueda no gastan la cuota pública de CoinGecko.
+        """
         try:
             narratives = self.market_adapter.get_narrative_baskets(
                 force_refresh=force_refresh,
                 token_index=token_index,
+                priority_labels=priority_labels,
+                member_fetch_budget=member_fetch_budget,
             )
         except Exception as exc:
             if warnings is not None:
                 warnings.append(f"Narrative basket lookup failed: {exc}")
             narratives = []
         if narratives:
+            if warnings is not None:
+                warnings.extend(_partial_membership_warnings(narratives, priority_labels))
             return narratives
         fallback = self._build_fallback_narratives(token_index)
         if fallback and warnings is not None:
@@ -584,10 +583,12 @@ class CryptoService:
             if bucket in bucket_map:
                 bucket_map[bucket].append(token)
 
+        # Sin categorías de CoinGecko, la capa sale de los datos del token o de la lista curada de Gamma,
+        # nunca del tamaño (GUA-20261202-1).
         descriptions = {
-            "Layer 1": "Gamma fallback basket for the largest core crypto assets when upstream narrative categories are unavailable.",
-            "Layer 2": "Gamma fallback basket for secondary infrastructure and mid-cap protocol assets when upstream narrative categories are unavailable.",
-            "Layer 3": "Gamma fallback basket for smaller or more exploratory crypto assets when upstream narrative categories are unavailable.",
+            "Layer 1": "Gamma fallback basket: tokens in the current universe that Gamma classifies as Layer 1 chains, used while upstream narrative categories are unavailable.",
+            "Layer 2": "Gamma fallback basket: tokens in the current universe that Gamma classifies as Layer 2 networks, used while upstream narrative categories are unavailable.",
+            "Layer 3": "Gamma fallback basket: tokens in the current universe that Gamma classifies as Layer 3 networks, used while upstream narrative categories are unavailable.",
         }
 
         records: list[CryptoNarrativeBasketRecord] = []
@@ -624,7 +625,12 @@ class CryptoService:
                     source_provider="gamma",
                     retrieved_at=_max_datetime(*(member.retrieved_at for member in members)),
                     origin="gamma.crypto.narratives.fallback",
-                    transformation_note="Gamma fallback layer baskets are heuristic groupings used when upstream narrative categories are unavailable.",
+                    transformation_note=(
+                        "Gamma fallback layer baskets group the current universe by the token's own layer categories "
+                        "or Gamma's curated layer lists; they are used when upstream narrative categories are unavailable."
+                    ),
+                    member_token_ids=frozenset(member.token_id for member in members),
+                    members_retrieved_at=_max_datetime(*(member.retrieved_at for member in members)),
                 )
             )
         return records
@@ -1053,16 +1059,22 @@ class CryptoService:
         token: CryptoTokenRecord,
         narratives: list[CryptoNarrativeBasketRecord],
     ) -> list[str]:
-        categories = [_normalize_text(item) for item in token.categories]
+        """Narrativas de un token: lista de miembros de la categoría, sus tres nombres principales o las categorías del token.
+
+        Las palabras clave se comparan como palabras completas, nunca como subcadenas (GUA-20261202-3).
+        """
+        category_texts = [_word_text(item) for item in token.categories]
         labels: list[str] = []
         for basket in narratives:
             label = basket.label
-            label_key = _normalize_text(label)
+            if basket.member_token_ids is not None and token.token_id in basket.member_token_ids:
+                labels.append(label)
+                continue
             if any(row.token_id == token.token_id for row in basket.top_tokens):
                 labels.append(label)
                 continue
-            keywords = _NARRATIVE_KEYWORDS.get(label_key, (label_key,))
-            if any(any(keyword in category for keyword in keywords) for category in categories):
+            keywords = _NARRATIVE_KEYWORDS.get(_normalize_text(label), (_word_text(label),))
+            if any(_contains_phrase(text, keyword) for text in category_texts for keyword in keywords):
                 labels.append(label)
         return labels
 
@@ -1071,48 +1083,27 @@ class CryptoService:
         token: CryptoTokenRecord,
         narrative_labels: list[str],
     ) -> str | None:
+        """Capa del token, solo a partir de datos de capa reales (GUA-20261202-1).
+
+        Valen la pertenencia a las categorías Layer 1/2/3 de CoinGecko (que llega en `narrative_labels`),
+        las categorías del propio token y la lista curada de Gamma. El rango y la capitalización no dicen
+        en qué capa vive un token: sin esos datos queda sin clasificar (None), y el mapa lo agrupa en "Other".
+        """
         for candidate in ("Layer 1", "Layer 2", "Layer 3"):
             if candidate in narrative_labels:
                 return candidate
-        category_text = " ".join(token.categories)
-        normalized_categories = _normalize_text(category_text)
-        if "layer 3" in normalized_categories:
-            return "Layer 3"
-        if "layer 2" in normalized_categories:
-            return "Layer 2"
-        if "layer 1" in normalized_categories:
-            return "Layer 1"
+        category_texts = [_word_text(item) for item in token.categories]
+        for candidate in ("Layer 3", "Layer 2", "Layer 1"):
+            keywords = _NARRATIVE_KEYWORDS[_normalize_text(candidate)]
+            if any(_contains_phrase(text, keyword) for text in category_texts for keyword in keywords):
+                return candidate
         if token.token_id in _FALLBACK_LAYER_1_IDS:
             return "Layer 1"
         if token.token_id in _FALLBACK_LAYER_2_IDS:
             return "Layer 2"
         if token.token_id in _FALLBACK_LAYER_3_IDS:
             return "Layer 3"
-        if self._is_stablecoin_like(token):
-            return "Layer 2" if (token.market_cap or 0.0) >= 1_000_000_000 else "Layer 3"
-        if token.market_cap_rank is not None:
-            if token.market_cap_rank <= 15:
-                return "Layer 1"
-            if token.market_cap_rank <= 80:
-                return "Layer 2"
-            if token.market_cap_rank <= 180:
-                return "Layer 3"
-        if token.market_cap is not None:
-            if token.market_cap >= 10_000_000_000:
-                return "Layer 1"
-            if token.market_cap >= 1_000_000_000:
-                return "Layer 2"
-            if token.market_cap >= 50_000_000:
-                return "Layer 3"
         return None
-
-    def _is_stablecoin_like(self, token: CryptoTokenRecord) -> bool:
-        if _normalize_text(token.symbol) in _STABLECOIN_SYMBOLS:
-            return True
-        name = _normalize_text(token.name)
-        category_text = _normalize_text(" ".join(token.categories))
-        stable_keywords = ("stablecoin", "stable coin", "usd", "tether")
-        return any(keyword in name or keyword in category_text for keyword in stable_keywords)
 
     def _token_comparison_summary(
         self,
@@ -1223,6 +1214,48 @@ def _sum_nullable(values: Iterable[float | None]) -> float | None:
 
 def _normalize_text(value: str) -> str:
     return " ".join(str(value or "").strip().lower().replace("-", " ").replace("_", " ").split())
+
+
+def _word_text(value: str) -> str:
+    """Minúsculas con solo letras y cifras, separadas por un espacio: "Layer 1 (L1)" pasa a "layer 1 l1"."""
+    return " ".join(re.findall(r"[a-z0-9]+", str(value or "").lower()))
+
+
+def _contains_phrase(text: str, phrase: str) -> bool:
+    """True si `phrase` aparece como palabras completas en `text` (ambos en forma de `_word_text`)."""
+    return bool(phrase) and f" {phrase} " in f" {text} "
+
+
+def _join_labels(labels: list[str]) -> str:
+    if len(labels) <= 1:
+        return "".join(labels)
+    return f"{', '.join(labels[:-1])} and {labels[-1]}"
+
+
+def _partial_membership_warnings(
+    narratives: list[CryptoNarrativeBasketRecord],
+    priority_labels: tuple[str, ...],
+) -> list[str]:
+    """Avisos para las cestas que aún solo conocen los tres nombres principales de su categoría."""
+    partial = [basket.label for basket in narratives if basket.member_token_ids is None]
+    if not partial:
+        return []
+    warnings: list[str] = []
+    selected = {_normalize_text(label) for label in priority_labels if label}
+    screened = [label for label in partial if _normalize_text(label) in selected]
+    for label in screened:
+        warnings.append(
+            f"The {label} screen lists only the top three names of CoinGecko's {label} category: its member list "
+            "has not loaded yet (CoinGecko's public API allows a few requests a minute). Reload the screen shortly."
+        )
+    others = [label for label in partial if label not in screened]
+    if others:
+        warnings.append(
+            f"Narrative labels for {_join_labels(others)} count only the top three names of each category until "
+            "their member lists load, a few at a time under CoinGecko's public rate limit. A free CoinGecko Demo "
+            "key in COINGECKO_API_KEY loads them all at once."
+        )
+    return warnings
 
 
 def _normalize_weights(weights: list[float]) -> list[float]:

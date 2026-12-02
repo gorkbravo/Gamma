@@ -1430,7 +1430,11 @@ describe("app store orchestration", () => {
           source_provider: "coingecko",
           retrieved_at: "2026-03-01T00:05:00Z",
           origin: "coingecko.categories",
-          transformation_note: "Gamma-selected narrative basket."
+          transformation_note: "Gamma-selected narrative basket.",
+          membership_basis: "category_members",
+          member_count: 250,
+          member_list_capped: true,
+          members_retrieved_at: "2026-03-01T00:05:00Z"
         }
       ],
       warnings: []

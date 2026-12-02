@@ -1919,6 +1919,11 @@ export interface CryptoNarrativeBasket {
   retrieved_at: string | null;
   origin: string;
   transformation_note: string | null;
+  /** "category_members": membership from the category's member list; "top_tokens": its top three names only. */
+  membership_basis: "category_members" | "top_tokens";
+  member_count: number | null;
+  member_list_capped: boolean;
+  members_retrieved_at: string | null;
 }
 
 export interface CryptoToken {

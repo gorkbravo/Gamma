@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 
 from src.application.crypto_service import CryptoService
 from src.models.crypto import (
@@ -14,6 +15,8 @@ from src.models.crypto import (
     CryptoScreenerRequest,
     CryptoTokenRecord,
 )
+from src.services.cache import CacheService
+from src.services.crypto_adapters import CoinGeckoAdapter
 
 
 def test_crypto_service_filters_workspace_and_attaches_network_context():
@@ -49,8 +52,9 @@ def test_crypto_service_falls_back_to_internal_layer_baskets_when_narratives_fai
     layer_map = {row.token_id: row.layer_bucket for row in result.tokens}
     assert layer_map["bitcoin"] == "Layer 1"
     assert layer_map["solana"] == "Layer 1"
-    assert layer_map["uniswap"] == "Layer 2"
-    assert [row.label for row in result.narratives] == ["Layer 1", "Layer 2"]
+    # Uniswap es un token DeFi: su tamaño no lo convierte en "Layer 2" (GUA-20261202-1).
+    assert layer_map["uniswap"] is None
+    assert [row.label for row in result.narratives] == ["Layer 1"]
     assert any("fell back to internal layer baskets" in warning for warning in result.warnings)
 
 
@@ -241,14 +245,21 @@ class _FakeMarketAdapter:
             ),
         ]
 
-    def get_narrative_baskets(self, *, force_refresh: bool = False, token_index=None):
+    def get_narrative_baskets(self, *, force_refresh: bool = False, token_index=None, **kwargs):
         del force_refresh, token_index
+        self.narrative_calls.append(kwargs)
         return list(self._narratives)
+
+    @property
+    def narrative_calls(self) -> list[dict]:
+        if not hasattr(self, "_narrative_calls"):
+            self._narrative_calls: list[dict] = []
+        return self._narrative_calls
 
 
 class _FailingNarrativeMarketAdapter(_FakeMarketAdapter):
-    def get_narrative_baskets(self, *, force_refresh: bool = False, token_index=None):
-        del force_refresh, token_index
+    def get_narrative_baskets(self, *, force_refresh: bool = False, token_index=None, **kwargs):
+        del force_refresh, token_index, kwargs
         raise RuntimeError("HTTP Error 429: Too Many Requests")
 
 
@@ -379,3 +390,234 @@ def _token(
         origin="coingecko.markets",
         transformation_note=None,
     )
+
+
+# --- Clasificación por capas y narrativas (GUA-20261202-1, -2 y -3) ---------------------------------
+
+
+_RETRIEVED_AT = datetime(2026, 12, 2, 16, 0, tzinfo=timezone.utc)
+
+
+def _plain_token(token_id: str, symbol: str, *, rank: int, market_cap: float, categories: list[str] | None = None):
+    return _token(
+        token_id=token_id,
+        symbol=symbol,
+        name=token_id.replace("-", " ").title(),
+        chain="Ethereum",
+        asset_platform_id="ethereum",
+        market_cap_rank=rank,
+        market_cap=market_cap,
+        total_volume=market_cap * 0.05,
+        price_change_pct_24h=1.0,
+        price_change_pct_7d=2.0,
+        price_change_pct_30d=3.0,
+        turnover_ratio_24h=0.05,
+        categories=categories or [],
+        retrieved_at=_RETRIEVED_AT,
+    )
+
+
+def _basket(basket_id: str, label: str, top_ids: list[str], members: list[str] | None) -> CryptoNarrativeBasketRecord:
+    return CryptoNarrativeBasketRecord(
+        basket_id=basket_id,
+        label=label,
+        description=None,
+        market_cap=1.0,
+        market_cap_change_pct_24h=0.0,
+        volume_24h=1.0,
+        top_tokens=[CryptoBasketConstituent(token_id=token_id) for token_id in top_ids],
+        source_provider="coingecko",
+        retrieved_at=_RETRIEVED_AT,
+        origin="coingecko.coins.categories",
+        member_token_ids=frozenset(members) if members is not None else None,
+    )
+
+
+class _ClassificationMarketAdapter(_FakeMarketAdapter):
+    def __init__(self, narratives: list[CryptoNarrativeBasketRecord]) -> None:
+        super().__init__()
+        self._tokens = {
+            row.token_id: row
+            for row in [
+                _plain_token("bitcoin", "btc", rank=1, market_cap=1_200_000_000_000, categories=["Layer 1 (L1)"]),
+                _plain_token("tether", "usdt", rank=3, market_cap=173_000_000_000, categories=["Stablecoins"]),
+                _plain_token("dogecoin", "doge", rank=9, market_cap=20_000_000_000),
+                _plain_token("arbitrum", "arb", rank=60, market_cap=2_000_000_000),
+                _plain_token("pepe", "pepe", rank=53, market_cap=1_400_000_000),
+                _plain_token("cake", "cake", rank=90, market_cap=700_000_000, categories=["BNB Chain Ecosystem"]),
+                _plain_token("fetch-ai", "fet", rank=70, market_cap=900_000_000, categories=["AI Agents"]),
+                _plain_token("starknet", "strk", rank=120, market_cap=300_000_000, categories=["Layer 2 (L2)"]),
+            ]
+        }
+        self._narratives = narratives
+
+
+def _classification_service(narratives: list[CryptoNarrativeBasketRecord]) -> tuple[CryptoService, _ClassificationMarketAdapter]:
+    adapter = _ClassificationMarketAdapter(narratives)
+    return CryptoService(market_adapter=adapter, dex_adapter=_FakeDexAdapter()), adapter
+
+
+def test_layer_bucket_comes_from_layer_data_not_from_size():
+    service, _ = _classification_service(
+        [
+            _basket("layer-1", "Layer 1", ["bitcoin"], None),
+            _basket("meme-token", "Meme", ["dogecoin"], ["dogecoin", "pepe"]),
+        ]
+    )
+
+    result = service.get_workspace(CryptoScreenerRequest(limit=20))
+
+    layers = {row.token_id: row.layer_bucket for row in result.tokens}
+    assert layers["bitcoin"] == "Layer 1"
+    assert layers["arbitrum"] == "Layer 2"  # lista curada de Gamma
+    assert layers["starknet"] == "Layer 2"  # categoría del propio token
+    # Rango 3 y 173.000 M USD no hacen de USDT una capa; tampoco el rango 53 a PEPE.
+    assert layers["tether"] is None
+    assert layers["pepe"] is None
+    assert layers["dogecoin"] is None
+
+
+def test_narrative_screen_uses_the_category_member_list():
+    service, adapter = _classification_service(
+        [
+            _basket("layer-1", "Layer 1", ["bitcoin"], ["bitcoin"]),
+            _basket("meme-token", "Meme", ["dogecoin"], ["dogecoin", "pepe"]),
+        ]
+    )
+
+    result = service.get_workspace(CryptoScreenerRequest(narrative="Meme", limit=20))
+
+    assert sorted(row.token_id for row in result.tokens) == ["dogecoin", "pepe"]
+    assert all("Meme" in row.narrative_labels for row in result.tokens)
+    assert not any("top three" in warning for warning in result.warnings)
+    # La pantalla pide primero la lista de la narrativa filtrada.
+    assert adapter.narrative_calls[-1]["priority_labels"] == ("Meme",)
+    assert adapter.narrative_calls[-1]["member_fetch_budget"] is None
+
+
+def test_narrative_screen_says_when_it_holds_only_the_top_three():
+    service, _ = _classification_service(
+        [
+            _basket("layer-1", "Layer 1", ["bitcoin"], ["bitcoin"]),
+            _basket("meme-token", "Meme", ["dogecoin"], None),
+            _basket("gaming", "Gaming", [], None),
+        ]
+    )
+
+    result = service.get_workspace(CryptoScreenerRequest(narrative="Meme", limit=20))
+
+    assert [row.token_id for row in result.tokens] == ["dogecoin"]
+    assert any(warning.startswith("The Meme screen lists only the top three names") for warning in result.warnings)
+    assert any("Narrative labels for Gaming count only" in warning for warning in result.warnings)
+
+
+def test_ai_narrative_matches_whole_words_only():
+    service, _ = _classification_service([_basket("artificial-intelligence", "AI", [], None)])
+
+    result = service.get_workspace(CryptoScreenerRequest(limit=20))
+
+    labels = {row.token_id: row.narrative_labels for row in result.tokens}
+    # "BNB Chain Ecosystem" contiene "ai" dentro de "chain", pero no es una categoría de IA.
+    assert labels["cake"] == []
+    assert labels["fetch-ai"] == ["AI"]
+
+
+def test_detail_and_comparisons_do_not_spend_member_requests():
+    service, adapter = _classification_service([_basket("layer-1", "Layer 1", ["bitcoin"], None)])
+
+    service.get_token_detail("bitcoin")
+
+    assert adapter.narrative_calls[-1]["member_fetch_budget"] == 0
+
+
+# --- Adaptador de CoinGecko: categorías por id y listas de miembros ----------------------------------
+
+
+_CATEGORY_ROWS = [
+    {"id": "chain-abstraction", "name": "Chain Abstraction", "market_cap": 30.0, "top_3_coins_id": ["near"]},
+    {"id": "layer-1", "name": "Layer 1 (L1)", "market_cap": 20.0, "top_3_coins_id": ["bitcoin"]},
+    {"id": "layer-2", "name": "Layer 2 (L2)", "market_cap": 15.0, "top_3_coins_id": ["arbitrum"]},
+    {"id": "layer-3-l3", "name": "Layer 3 (L3)", "market_cap": 1.0, "top_3_coins_id": ["orbs"]},
+    {"id": "artificial-intelligence", "name": "Artificial Intelligence (AI)", "market_cap": 10.0, "top_3_coins_id": ["near"]},
+    {"id": "meme-token", "name": "Meme", "market_cap": 12.0, "top_3_coins_id": ["dogecoin"]},
+]
+
+
+class _RecordingFetcher:
+    def __init__(self, categories: list[dict], *, failing_categories: set[str] | None = None) -> None:
+        self.categories = categories
+        self.failing_categories = failing_categories or set()
+        self.member_requests: list[str] = []
+
+    def __call__(self, url: str, params=None, headers=None):
+        del headers
+        if url.endswith("/coins/categories"):
+            return self.categories
+        category = (params or {}).get("category")
+        if url.endswith("/coins/markets") and category:
+            self.member_requests.append(category)
+            if category in self.failing_categories:
+                raise RuntimeError("HTTP Error 429: Too Many Requests")
+            return [{"id": f"{category}-member-{index}"} for index in range(3)] + [{"id": "pepe"}]
+        raise AssertionError(f"unexpected request {url} {params}")
+
+
+def _coingecko(tmp_path: Path, fetcher: _RecordingFetcher, *, api_key: str | None = None) -> CoinGeckoAdapter:
+    adapter = CoinGeckoAdapter(CacheService(base_dir=tmp_path / "cache"), fetch_json=fetcher)
+    adapter.api_key = api_key  # sin clave salvo que la prueba la pida, aunque el entorno tenga una
+    return adapter
+
+
+def test_coingecko_matches_narratives_by_category_id_not_substring(tmp_path):
+    fetcher = _RecordingFetcher(_CATEGORY_ROWS)
+    baskets = _coingecko(tmp_path, fetcher).get_narrative_baskets(member_fetch_budget=0)
+
+    by_label = {row.label: row.basket_id for row in baskets}
+    # "Chain Abstraction" va antes por capitalización y contiene "ai", pero AI es su propia categoría.
+    assert by_label["AI"] == "artificial-intelligence"
+    assert by_label["Layer 3"] == "layer-3-l3"
+
+
+def test_coingecko_keyword_fallback_uses_whole_words(tmp_path):
+    rows = [row for row in _CATEGORY_ROWS if row["id"] != "artificial-intelligence"]
+    rows.append({"id": "ai-agents", "name": "AI Agents", "market_cap": 5.0, "top_3_coins_id": []})
+    baskets = _coingecko(tmp_path, _RecordingFetcher(rows)).get_narrative_baskets(member_fetch_budget=0)
+
+    assert {row.label: row.basket_id for row in baskets}["AI"] == "ai-agents"
+
+
+def test_coingecko_loads_member_lists_a_few_at_a_time_and_reuses_them(tmp_path):
+    fetcher = _RecordingFetcher(_CATEGORY_ROWS)
+    adapter = _coingecko(tmp_path, fetcher)
+
+    first = adapter.get_narrative_baskets(priority_labels=("Meme",))
+    # Sin clave: dos listas por carga, la narrativa filtrada primero y después las capas.
+    assert fetcher.member_requests == ["meme-token", "layer-1"]
+    loaded = {row.label for row in first if row.member_token_ids is not None}
+    assert loaded == {"Meme", "Layer 1"}
+    meme = next(row for row in first if row.label == "Meme")
+    assert "pepe" in meme.member_token_ids
+    assert meme.member_list_capped is False
+
+    second = adapter.get_narrative_baskets()
+    assert fetcher.member_requests == ["meme-token", "layer-1", "layer-2", "layer-3-l3"]
+    assert {row.label for row in second if row.member_token_ids is not None} == {"Meme", "Layer 1", "Layer 2", "Layer 3"}
+
+    adapter.get_narrative_baskets(member_fetch_budget=0)
+    assert len(fetcher.member_requests) == 4  # con presupuesto 0 solo se leen listas guardadas
+
+
+def test_coingecko_stops_member_requests_after_a_failure(tmp_path):
+    fetcher = _RecordingFetcher(_CATEGORY_ROWS, failing_categories={"layer-1"})
+    baskets = _coingecko(tmp_path, fetcher).get_narrative_baskets(member_fetch_budget=5)
+
+    assert fetcher.member_requests == ["layer-1"]
+    assert all(row.member_token_ids is None for row in baskets)
+
+
+def test_coingecko_with_a_key_loads_every_member_list(tmp_path):
+    fetcher = _RecordingFetcher(_CATEGORY_ROWS)
+    baskets = _coingecko(tmp_path, fetcher, api_key="test-demo-key").get_narrative_baskets()
+
+    assert len(fetcher.member_requests) == len(baskets)
+    assert all(row.member_token_ids is not None for row in baskets)

@@ -114,6 +114,8 @@
   const pct = (value: number | null | undefined, digits = 1) => (value == null ? "N/A" : `${value.toFixed(digits)}%`);
   const ratio = (value: number | null | undefined, digits = 2) => (value == null ? "N/A" : `${value.toFixed(digits)}x`);
   const shortDate = (value: string | null | undefined) => (apiInstantDate(value)?.toLocaleString("en-US") ?? "N/A");
+  // Segunda línea de una fila: la capa, la cadena o la narrativa solo si se conocen; sin dato, nada.
+  const rowContext = (value: string | null | undefined) => (value ? ` | ${value}` : "");
 
   function toneClass(value: number | null | undefined) {
     if (value == null) return "";
@@ -437,7 +439,7 @@
                     {#if workspace?.tokens?.length}
                       {#each workspace.tokens as token}
                         <tr class:selected={token.token_id === detail?.token_id} on:click={() => chooseToken(token.token_id)} tabindex="0" on:keydown={(event) => activateRowOnKey(event, () => chooseToken(token.token_id))}>
-                          <td><div class="market-title"><strong>{token.name}</strong><small>{token.symbol.toUpperCase()} | {token.layer_bucket ?? token.chain ?? "Unknown chain"}</small></div></td>
+                          <td><div class="market-title"><strong>{token.name}</strong><small>{token.symbol.toUpperCase()}{rowContext(token.layer_bucket ?? token.chain)}</small></div></td>
                           <td class:absent={money(token.current_price, token.current_price && token.current_price < 5 ? 4 : 2) === "N/A"}>{money(token.current_price, token.current_price && token.current_price < 5 ? 4 : 2)}</td>
                           <td class={toneClass(token.price_change_pct_24h)} class:absent={pct(token.price_change_pct_24h) === "N/A"}>{pct(token.price_change_pct_24h)}</td>
                           <td class:absent={compactMoney(token.market_cap) === "N/A"}>{compactMoney(token.market_cap)}</td>
@@ -505,7 +507,7 @@
                           <td>
                             <div class="market-title">
                               <strong>{token.name}</strong>
-                              <small>{token.symbol.toUpperCase()} | {token.layer_bucket ?? "Cross-sector"}</small>
+                              <small>{token.symbol.toUpperCase()}{rowContext(token.layer_bucket ?? token.narrative_labels?.[0])}</small>
                             </div>
                           </td>
                           <td class={toneClass(token.price_change_pct_24h)} class:absent={pct(token.price_change_pct_24h) === "N/A"}>{pct(token.price_change_pct_24h)}</td>
@@ -1063,7 +1065,7 @@
                 {#if workspace?.tokens?.length}
                   {#each workspace.tokens as token}
                     <tr class:selected={token.token_id === detail?.token_id} on:click={() => chooseToken(token.token_id)} tabindex="0" on:keydown={(event) => activateRowOnKey(event, () => chooseToken(token.token_id))}>
-                      <td><div class="market-title"><strong>{token.name}</strong><small>{token.symbol.toUpperCase()} | {token.layer_bucket ?? token.chain ?? "Unknown chain"}</small></div></td>
+                      <td><div class="market-title"><strong>{token.name}</strong><small>{token.symbol.toUpperCase()}{rowContext(token.layer_bucket ?? token.chain)}</small></div></td>
                       <td class:absent={money(token.current_price, token.current_price && token.current_price < 5 ? 4 : 2) === "N/A"}>{money(token.current_price, token.current_price && token.current_price < 5 ? 4 : 2)}</td>
                       <td class={toneClass(token.price_change_pct_24h)} class:absent={pct(token.price_change_pct_24h) === "N/A"}>{pct(token.price_change_pct_24h)}</td>
                       <td class:absent={compactMoney(token.market_cap) === "N/A"}>{compactMoney(token.market_cap)}</td>

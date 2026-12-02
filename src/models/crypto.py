@@ -25,6 +25,11 @@ class CryptoNarrativeBasketRecord:
     retrieved_at: datetime | None = None
     origin: str = ""
     transformation_note: str | None = None
+    # Miembros de la categoría (su top 250 por capitalización); None mientras la lista no se ha cargado,
+    # y entonces la cesta solo conoce `top_tokens`.
+    member_token_ids: frozenset[str] | None = None
+    members_retrieved_at: datetime | None = None
+    member_list_capped: bool = False
 
 
 @dataclass(frozen=True)
