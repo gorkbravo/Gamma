@@ -11169,6 +11169,7 @@ class CopilotService:
     def _sitrep_macro_summary(snapshot: Any) -> dict[str, Any] | None:
         if snapshot is None:
             return None
+        rates_policy = getattr(snapshot, "rates_policy", None)
         return {
             "region": snapshot.region,
             "timeframe": snapshot.timeframe,
@@ -11183,6 +11184,14 @@ class CopilotService:
             "upcoming_events": [
                 {"title": event.title, "scheduled_at": event.scheduled_at.isoformat()}
                 for event in snapshot.upcoming_events[:3]
+            ],
+            # La tabla Rates del panel de SITREP (GUA-20261105-7): sin ella, Copilot decía
+            # que el tipo a 3 meses no estaba en el contexto.
+            "rates": CopilotService._rates_table_context(rates_policy),
+            "policy_path_headline": rates_policy.path_headline if rates_policy is not None else None,
+            "linked_policy_markets": [
+                CopilotService._linked_market_context(row)
+                for row in (rates_policy.linked_markets[:3] if rates_policy is not None else [])
             ],
             "warning_count": len(snapshot.warnings),
         }
@@ -11220,6 +11229,8 @@ class CopilotService:
                     "market_id": market.market_id,
                     "title": market.title,
                     "venue": market.venue,
+                    "status": market.status,
+                    "end_time": market.end_time.isoformat() if market.end_time is not None else None,
                     "current_probability": market.current_probability,
                 }
                 for market in screener.markets[:6]
@@ -17995,18 +18006,61 @@ class CopilotService:
             "mode_target": card.mode_target,
             "target_theme": card.target_theme,
             "metrics": [CopilotService._metric_summary(metric) for metric in card.metrics[:5]],
-            "linked_markets": [
-                {
-                    "market_id": row.market_id,
-                    "title": row.title,
-                    "venue": row.venue,
-                    "current_probability": row.current_probability,
-                    "macro_alignment": row.macro_alignment,
-                    "macro_alignment_summary": row.macro_alignment_summary,
-                }
-                for row in card.linked_markets[:4]
-            ],
+            "linked_markets": [CopilotService._linked_market_context(row) for row in card.linked_markets[:4]],
         }
+
+    @staticmethod
+    def _linked_market_context(row: Any) -> dict[str, Any]:
+        """Contrato enlazado con su estado y su cierre (GUA-20261105-2).
+
+        Sin ``status`` ni ``end_time`` el modelo no distingue un contrato abierto de uno ya
+        resuelto, que fue lo que dio el falso "Easier" de la auditoría del 2026-11-05.
+        """
+        end_time = getattr(row, "end_time", None)
+        return {
+            "market_id": row.market_id,
+            "title": row.title,
+            "venue": row.venue,
+            "status": getattr(row, "status", None),
+            "end_time": end_time.isoformat() if end_time is not None else None,
+            "current_probability": row.current_probability,
+            "macro_stance": getattr(row, "macro_stance", None),
+            "macro_alignment": row.macro_alignment,
+            "macro_alignment_summary": row.macro_alignment_summary,
+        }
+
+    @staticmethod
+    def _rates_table_context(summary: Any) -> dict[str, Any]:
+        """La tabla Rates tal como la ve el usuario en SITREP y en Macro (GUA-20261105-7).
+
+        Son datos que Gamma ya tiene en pantalla, así que viajan en el contexto en vez de
+        obligar al modelo a pedirlos con una herramienta; si faltan, se dice por qué.
+        """
+        if summary is None:
+            return {
+                "curve": [],
+                "policy_metrics": [],
+                "note": "Rates & Policy is not loaded, so the rates table is unavailable in this context.",
+            }
+        retrieved_at = getattr(summary, "retrieved_at", None)
+        table: dict[str, Any] = {
+            "source_provider": summary.source_provider,
+            "retrieved_at": retrieved_at.isoformat() if retrieved_at is not None else None,
+            # Columnas de la tabla: último, anterior al inicio de la ventana y cambio en pb.
+            "curve": [
+                {
+                    "tenor": node.tenor,
+                    "current_pct": node.current_value,
+                    "prior_pct": node.prior_value,
+                    "change_bps": node.change_bps,
+                }
+                for node in list(summary.curve_nodes)[:8]
+            ],
+            "policy_metrics": [CopilotService._metric_summary(metric) for metric in summary.policy_metrics[:6]],
+        }
+        if not table["curve"] and not table["policy_metrics"]:
+            table["note"] = "The rates table has no rows: the curve and policy series did not load."
+        return table
 
     @staticmethod
     def _macro_rates_policy_summary(summary: Any) -> dict[str, Any] | None:
@@ -18019,6 +18073,8 @@ class CopilotService:
             "path_summary": summary.path_summary,
             "market_alignment_label": summary.market_alignment_label,
             "market_alignment_summary": summary.market_alignment_summary,
+            "curve": CopilotService._rates_table_context(summary)["curve"],
+            "linked_markets": [CopilotService._linked_market_context(row) for row in summary.linked_markets[:4]],
             "policy_metrics": [CopilotService._metric_summary(metric) for metric in summary.policy_metrics[:6]],
             "real_yield_metrics": [CopilotService._metric_summary(metric) for metric in summary.real_yield_metrics[:4]],
             "events": [

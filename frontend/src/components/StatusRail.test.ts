@@ -87,6 +87,19 @@ describe("StatusRail", () => {
     expect(body).toContain("Getting started");
     expect(body).toContain("Privacy");
     expect(body).toContain("Report a problem");
+
+    // GUA-20261105-12: cada selector tiene un nombre accesible por su etiqueta visible.
+    const selectIds = [...body.matchAll(/<select[^>]*\bid="([^"]+)"/g)].map((match) => match[1]);
+    expect(selectIds).toEqual([
+      "status-rail-base-currency",
+      "status-rail-market-data",
+      "status-rail-theme",
+      "status-rail-data-figures"
+    ]);
+    for (const id of selectIds) {
+      expect(body).toMatch(new RegExp(`<label[^>]*\\bfor="${id}"`));
+    }
+    expect([...body.matchAll(/<select(?![^>]*\bid=)[^>]*>/g)]).toHaveLength(0);
   });
 
   it("shows every provider row, an explicit unattributed row and a total that matches (GUA-20260903-10)", () => {

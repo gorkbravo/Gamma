@@ -103,7 +103,7 @@ Thesis 1 as a trade:
    - They produce "Market bias Easier · Avg probability 67%", the "Policy expectations · diverging" card in Macro, and the same line in Sitrep's What Changed. Meanwhile the open December 2026 contract priced +25 bp at 78%.
    - Acceptance: only open, unexpired contracts for upcoming meetings, and the contract status carried into the Copilot context.
    - Root cause: the screener never filtered an "open" screen by status, and the US policy query "Fed FOMC rates cut hike policy" matched only settled FOMC markets (18 of 22, none open).
-   - Status: Fixed in `e94fe62`. An "open" screen drops resolved and closed rows, Macro links only open contracts before their end time, the US query is "Fed interest rates", and "increase/decrease" count as tighter/easier. Live after the fix: the December 2026 meeting markets (+25 bp 78%, no change 21%, +50 bp 0.8%), "Market bias Tighter", overlay "aligned". Still open: the contract status in the Copilot context.
+   - Status: Fixed in `e94fe62`. An "open" screen drops resolved and closed rows, Macro links only open contracts before their end time, the US query is "Fed interest rates", and "increase/decrease" count as tighter/easier. Live after the fix: the December 2026 meeting markets (+25 bp 78%, no change 21%, +50 bp 0.8%), "Market bias Tighter", overlay "aligned". The contract status reached the Copilot context on 2026-12-01: every linked contract in the Macro cards, Rates & Policy and SITREP now carries `status`, `end_time` and `macro_stance` (decision and official-guidance review in the [Copilot plan](../../copilot_v2_tab_plan.md)).
 3. **P1 — GUA-20261105-3: Sitrep's Rates Prior column repeated the current value** on policy rows ("Feds Funds 3.88% · +0.25 pp · Prior 3.88%"; 2s10s "34 bps · −13 bps · Prior 34 bps") (Thesis 1, step 2).
    - Status: Fixed in `0697257` (3.63%, 47 bps; "Fed Funds"), with a test.
 4. **P2 — GUA-20261105-4: the Polymarket wallet summary returns 500** when the trades endpoint answers 410 Gone. The browser reports it as a CORS error (Thesis 1, step 4). Same root cause as GUA-20261105-1.
@@ -117,7 +117,9 @@ Thesis 1 as a trade:
    - Acceptance: spread the gap over the meetings inside the 2Y horizon, or anchor the near meetings to the 3M bill or futures.
    - Root cause: the ladder took its meetings from the snapshot's first 12 calendar events, where data releases left two or three FOMC meetings, and spread the whole gap across them. Found while fixing it on 2026-12-01: the Fed's calendar page now splits each year's panel across lines, so the FOMC parser read 2021-2027 as one year and invented December 2026 meetings (the December meetings of 2025, 2021 and 2024) while losing 2027.
    - Status: Fixed on 2026-12-01 (first option). The gap is read as the average policy rate over the 2Y tenor and spread over every meeting inside it (17 on 2026-12-01: 9 published, 8 assumed at eight a year), from the full calendar. Two-day ECB meetings count once. The ladder is withheld with a reason when no meeting, or only a late one, falls inside the tenor, and a `Per 10 bps basis` metric shows how sensitive the step is to the assumed zero basis. The FOMC parser now splits the page by year headings. Live result: +81 bps of 2Y−Fed Funds gives +9 bps a meeting, +9 bps by the December 2026 FOMC and +19 bps by January 2027, where the old ladder showed +20 bps a meeting on invented December dates. Method and limits: [`macro_policy_path_depth.md`](../../macro_policy_path_depth.md). The ladder still cannot front-load a path, so it stays below the contracts for the nearest meeting.
-7. **P2 — GUA-20261105-7: Copilot's Sitrep context seems to omit the Rates table** (Thesis 1, step 9). Run 3 reported: "The user's 3M bill quote is not reproduced in the supplied SITREP summary or its available drilldown." The context payload itself was not inspected. Status: Open.
+7. **P2 — GUA-20261105-7: Copilot's Sitrep context seems to omit the Rates table** (Thesis 1, step 9). Run 3 reported: "The user's 3M bill quote is not reproduced in the supplied SITREP summary or its available drilldown." The context payload itself was not inspected.
+   - Root cause: confirmed on 2026-12-01. SITREP's Copilot context sent the macro section as focus items, divergences and events only, without the Rates table the panel shows, and there is no SITREP drilldown tool to fetch it.
+   - Status: Fixed on 2026-12-01. The SITREP context carries the table (Treasury curve with current, prior and change; policy metrics; provider and retrieval time), the policy-path headline and the linked policy contracts with their status. A missing or empty table carries a reason instead of disappearing. Macro's Rates & Policy context gained the curve as well. No new tool. Decision and official-guidance review in the [Copilot plan](../../copilot_v2_tab_plan.md).
 8. **P2 visual — GUA-20261105-8: the Commodities momentum/roll scatter stretched a 360×110 viewBox** (distorted labels, clipped y title; also on main). Status: Fixed in `499642c`.
 9. **P2 visual — GUA-20261105-9: three Sitrep empty states were still in capitals.** Status: Fixed in `0697257`.
 10. **P2 visual — GUA-20261105-10: Risk › Largest Movers toned flat rows (cash at 0 P&L) as gains.** Status: Fixed in `e70d6e4`. Still open (gamma-ui): Risk's simple tables tone whole rows, identifiers included, and the MC VaR and ES labels overlap in the terminal distribution.
@@ -125,7 +127,7 @@ Thesis 1 as a trade:
 12. **P3 — GUA-20261105-12:**
     - One Options select (value "auto") has no accessible name.
     - Copilot threads from demo mode appear in the live session list. They carry the mock caveat, but a live follow-up continues the demo thread.
-    - Status: Open.
+    - Status: first item fixed on 2026-12-01. The select was the settings rail's Market Data mode, not an Options control. Its visible caption was a `<span>`, as were Base Currency, Theme and Data Figures; all four are now `<label for>` the select. The second item is open and needs a product decision (hide demo threads in live mode, or keep them visible but start a new live thread on follow-up).
 
 ### Gaps
 
@@ -176,15 +178,15 @@ Thesis 1 as a trade:
 
 **P1**
 1. **GUA-20261105-1** — fail Copilot runs on any context-builder error and degrade the wallet summary. Status: Fixed (`5f01681`).
-2. **GUA-20261105-2** — open, unexpired linked contracts only, with their status in the Copilot context. Status: Fixed (`e94fe62`) except the status in the Copilot context.
+2. **GUA-20261105-2** — open, unexpired linked contracts only, with their status in the Copilot context. Status: Fixed (`e94fe62`; status in the Copilot context on 2026-12-01).
 3. **GUA-20261105-3** — the Sitrep Prior column. Status: Fixed (`0697257`).
 
 **P2**
 4. **GUA-20261105-4** — wallet summary 410 → unavailable with a warning. Status: Fixed (`5f01681`, Data API v2).
 5. **GUA-20261105-5** — contract detail refresh. Status: Fixed on 2026-12-01 (Refresh reaches the contract, contract-level Refresh, top-bar Refresh keeps the filters, late selections ignored).
 6. **GUA-20261105-6** — ladder methodology. Status: Fixed on 2026-12-01 (tenor-consistent ladder from the full calendar; FOMC parser fixed for the new page markup).
-7. **GUA-20261105-7** — the Rates table in Copilot's Sitrep context. Status: Open.
+7. **GUA-20261105-7** — the Rates table in Copilot's Sitrep context. Status: Fixed on 2026-12-01 (table, path headline and linked contracts in the SITREP context).
 8. **GUA-20261105-8 to -11** — visual and state fixes. Status: Fixed (`499642c`, `0697257`, `e70d6e4`, `d296f6f`). Open for gamma-ui: whole-row tones in Risk's simple tables; the overlapping MC VaR and ES labels.
 
 **P3**
-9. **GUA-20261105-12** — the unnamed Options select; demo threads in live mode. Status: Open.
+9. **GUA-20261105-12** — the unnamed Options select; demo threads in live mode. Status: select fixed on 2026-12-01 (settings-rail labels); demo threads open, pending a product decision.

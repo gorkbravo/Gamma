@@ -2,7 +2,25 @@
 
 _Living planning document. Future agents should update the status checklist and decision log as implementation progresses._
 
-Last updated: 2026-11-28
+Last updated: 2026-12-01
+
+### Official guidance reviewed 2026-12-01 — SITREP rates table and linked-contract status in context (GUA-20261105-7, GUA-20261105-2)
+
+Fetched directly (no Developer Docs connector in this session): [function calling](https://developers.openai.com/api/docs/guides/function-calling), [prompt engineering](https://developers.openai.com/api/docs/guides/prompt-engineering) and [conversation state](https://developers.openai.com/api/docs/guides/conversation-state), all HTTP 200 with no redirect. Review date: **2026-12-01**. The function-calling page was read verbatim up to its best-practices section; its later sections came from a summary and were not used for this decision. Relevant points:
+
+- Prompt engineering: give the model the information it needs and does not have, usually placed after the instructions, and keep it to what is most useful. Identifiers and other metadata can sit next to each item so the instructions can refer to them.
+- Function calling: keep few functions available at the start of a turn and don't make the model fill arguments the application already knows.
+- Conversation state: the context window counts input, output and reasoning tokens. Top-level instructions apply only to the request that sends them.
+
+**Problem.** In the 2026-11-05 live audit (run 3), the Research Agent said the user's 3M bill quote was not in the SITREP summary or its drilldown. The context builder sent SITREP's macro section as focus items, divergences and events, without the Rates table the panel shows (Treasury curve nodes and policy metrics). Linked policy contracts reached the model without `status` or `end_time`, so a settled December 2025 FOMC contract could not be told apart from an open one. The macro-side fix (`e94fe62`) stopped linking resolved contracts, but the status never reached Copilot.
+
+**Decision.** This is data Gamma already has and shows on screen, so it goes into the bounded context instead of a new tool. No tool, schema, model, orchestration, budget or permission change.
+
+- SITREP's macro summary gains `rates` (curve rows with tenor, current, prior and change in bps; up to six policy metrics; provider and retrieval time), `policy_path_headline` and up to three `linked_policy_markets`. If the table is missing or empty, a `note` says why, so the model does not conclude the data does not exist.
+- Macro's `rates_policy` summary gains `curve` and up to four `linked_markets`. Every linked contract (Macro cards, Rates & Policy, SITREP) now carries `status`, `end_time` and `macro_stance`. SITREP prediction rows gain `status` and `end_time`.
+- The offline SITREP context grew to about 9 KB, inside its 44 KB scope budget, and the existing compaction still applies.
+
+**Verification.** `tests/test_copilot.py`: the offline SITREP context carries the five-tenor curve and the open status and end date of each linked contract, without network; an empty or missing table carries a reason; a resolved contract reaches the Macro context as `resolved` with its end date. All Copilot tests and the full backend and frontend suites pass. No live model run: the change only adds facts to the context, and a live run would cost API credit without testing anything the deterministic tests do not.
 
 ### Official guidance reviewed 2026-11-27 — provider storage default and Research Agent authority
 

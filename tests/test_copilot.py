@@ -97,8 +97,10 @@ from src.models.fundamentals import (
     FundamentalsStatementView,
 )
 from src.models.macro import (
+    MacroCurveNode,
     MacroDivergenceRecord,
     MacroEventRecord,
+    MacroLinkedPredictionMarket,
     MacroMetricRecord,
     MacroRatesPolicySummary,
     MacroSeriesHistory,
@@ -7920,6 +7922,92 @@ def test_sitrep_copilot_context_builder_summary_shape(tmp_path):
         assert summary["section_warnings"] == []
     finally:
         runtime.shutdown()
+
+
+def test_sitrep_copilot_context_carries_the_rates_table_and_contract_status(tmp_path):
+    """GUA-20261105-7: Copilot dijo que el tipo a 3 meses del usuario no estaba en el
+    contexto de SITREP. GUA-20261105-2: los contratos enlazados llegaban sin estado."""
+
+    runtime = build_runtime(
+        mock_mode=True,
+        cache_dir=tmp_path / "cache",
+        history_dir=tmp_path / "data",
+        sample_data_dir="sample_data",
+    )
+    install_offline_market_fixtures(runtime)
+    try:
+        summary = runtime.copilot_service._build_context_for_domain(
+            "sitrep", CopilotRequestContext(current_tab="sitrep", workspace_mode="research")
+        ).summary_data
+        rates = summary["macro"]["rates"]
+        # Las mismas filas que el panel Rates de SITREP: curva del Tesoro y métricas de política.
+        assert [row["tenor"] for row in rates["curve"]] == ["3M", "2Y", "5Y", "10Y", "30Y"]
+        assert all(set(row) == {"tenor", "current_pct", "prior_pct", "change_bps"} for row in rates["curve"])
+        assert rates["curve"][0]["current_pct"] is not None
+        assert rates["source_provider"] and rates["retrieved_at"]
+        # Las métricas de política vienen de FRED, que las pruebas no alcanzan: la tabla sigue
+        # presente con la curva, sin nota de tabla vacía.
+        assert isinstance(rates["policy_metrics"], list)
+        assert "note" not in rates
+
+        linked = summary["macro"]["linked_policy_markets"]
+        assert linked
+        assert all(row["status"] == "open" and row["end_time"] for row in linked)
+        assert all("status" in row and "end_time" in row for row in summary["prediction_markets"]["markets"])
+    finally:
+        runtime.shutdown()
+
+
+def test_rates_table_context_says_why_it_is_empty():
+    assert CopilotService._rates_table_context(None) == {
+        "curve": [],
+        "policy_metrics": [],
+        "note": "Rates & Policy is not loaded, so the rates table is unavailable in this context.",
+    }
+    empty = MacroRatesPolicySummary(headline="", summary="", source_provider="treasury", origin="test")
+    assert CopilotService._rates_table_context(empty)["note"].startswith("The rates table has no rows")
+
+
+def test_macro_rates_policy_context_includes_curve_and_linked_contract_status():
+    resolved = MacroLinkedPredictionMarket(
+        market_id="polymarket:705689",
+        venue="polymarket",
+        title="Fed decreases interest rates by 25 bps after December 2025 meeting?",
+        status="resolved",
+        category="Economy",
+        end_time=datetime(2025, 12, 12, 0, 0, 0),
+        current_probability=0.99,
+        macro_stance="policy-easier",
+        macro_alignment="diverging",
+    )
+    summary = MacroRatesPolicySummary(
+        headline="Front-end policy pricing remains the cleanest read on US macro conditions.",
+        summary="Rates & Policy summary.",
+        curve_nodes=[
+            MacroCurveNode(
+                tenor="3M",
+                current_value=4.32,
+                prior_value=3.90,
+                change_bps=42.0,
+                source_provider="treasury",
+                retrieved_at=datetime(2026, 12, 1, 12, 0, 0),
+                origin="treasury.daily_treasury_yield_curve",
+            )
+        ],
+        linked_markets=[resolved],
+        source_provider="treasury",
+        retrieved_at=datetime(2026, 12, 1, 12, 0, 0),
+        origin="macro_service.rates_policy",
+    )
+
+    context = CopilotService._macro_rates_policy_summary(summary)
+
+    assert context is not None
+    assert context["curve"] == [{"tenor": "3M", "current_pct": 4.32, "prior_pct": 3.90, "change_bps": 42.0}]
+    # Un contrato liquidado se ve como tal: el modelo ya no lo puede leer como expectativa abierta.
+    assert context["linked_markets"][0]["status"] == "resolved"
+    assert context["linked_markets"][0]["end_time"] == "2025-12-12T00:00:00"
+    assert context["linked_markets"][0]["macro_stance"] == "policy-easier"
 
 
 def _checkpoint3_persisted_result() -> CopilotResearchCardResult:

@@ -196,8 +196,10 @@
         </div>
 
         <div class="settings-section field">
-          <span class="label">Base Currency</span>
+          <!-- Etiquetas asociadas: los selectores no tenían nombre accesible (GUA-20261105-12). -->
+          <label class="label" for="status-rail-base-currency">Base Currency</label>
           <select
+            id="status-rail-base-currency"
             bind:value={selectedBaseCurrency}
             disabled={busy}
             on:change={() => onBaseCurrencyChange(selectedBaseCurrency)}
@@ -211,8 +213,9 @@
         </div>
 
         <div class="settings-section field">
-          <span class="label">Market Data</span>
+          <label class="label" for="status-rail-market-data">Market Data</label>
           <select
+            id="status-rail-market-data"
             bind:value={selectedMarketDataMode}
             disabled={busy}
             on:change={() => onMarketDataModeChange(selectedMarketDataMode)}
@@ -267,8 +270,9 @@
         </div>
 
         <div class="settings-section field">
-          <span class="label">Theme</span>
+          <label class="label" for="status-rail-theme">Theme</label>
           <select
+            id="status-rail-theme"
             value={$themePreference}
             on:change={(event) => setThemePreference(event.currentTarget.value as ThemePreference)}
           >
@@ -280,8 +284,9 @@
         </div>
 
         <div class="settings-section field">
-          <span class="label">Data Figures</span>
+          <label class="label" for="status-rail-data-figures">Data Figures</label>
           <select
+            id="status-rail-data-figures"
             value={$dataFigureFont}
             on:change={(event) => setDataFigureFont(event.currentTarget.value as DataFigureFont)}
           >
