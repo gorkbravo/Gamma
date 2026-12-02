@@ -4,6 +4,8 @@ Live product workflow audits and research-thread evaluations.
 
 ## Audits
 
+- [`gamma_usability_findings_2026-12-02-options.md`](./gamma_usability_findings_2026-12-02-options.md) (current): live Options smoke test on SPY in the last twenty minutes of the US session; Max surface, linear-to-SSVI switch, probability slice, Straddle template with Net Theta, realized volatility and the read-only wording work, while a sparse expiry's flat strike extension feeds the Term headline and the owned Greeks unmarked (1 P2).
+
 - [`gamma_usability_findings_2026-12-02-crypto.md`](./gamma_usability_findings_2026-12-02-crypto.md) (current): first usability audit of Crypto, live public providers without IBKR; market data, DEX reserves and the synthetic basket match CoinGecko and GeckoTerminal, while layer buckets were size tiers, narrative screens held three names per category and "AI" matched inside "BNB Chain" (3 P1, fixed the same day; 6 P2, 1 P3).
 
 - [`gamma_usability_findings_2026-11-05.md`](./gamma_usability_findings_2026-11-05.md) (current): live IBKR audit for the V6 visual hardening (both themes, no new P0/P1 visual finding); the December-versus-January Fed path thesis was partially confirmed. Two backend P1s found live were fixed the same day with the user's go-ahead: Copilot hung when Prediction Markets was in context (Polymarket retired Data API v1), and Macro read its policy bias from resolved 2025 contracts. Four P2 visual and state defects and the Sitrep Prior column were also fixed on the branch.
