@@ -28,6 +28,13 @@ const SHUTDOWN_ON_STDIN_CLOSE_ENV: &str = "GAMMA_SHUTDOWN_ON_STDIN_CLOSE";
 const RESTART_STOP_TIMEOUT: Duration = Duration::from_secs(20);
 const PORT_RELEASE_TIMEOUT: Duration = Duration::from_secs(10);
 const RESTART_FAILURE_FILE: &str = "shell-restart-failure.txt";
+// Al cerrar Gamma el backend recibe la misma petición de apagado ordenado que en un reinicio.
+// Antes se terminaba a la fuerza, a mitad de cualquier escritura en curso (sesiones de Copilot,
+// ideas, historial). En una salida normal tarda menos de un segundo; este es el máximo antes
+// de forzarla, para que cerrar la app no quede colgado.
+const EXIT_STOP_TIMEOUT: Duration = Duration::from_secs(8);
+// Cómo terminó el backend en el último cierre de la app, para diagnóstico.
+const EXIT_OUTCOME_FILE: &str = "shell-last-exit.txt";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum BackendMode {
@@ -191,8 +198,9 @@ fn main() {
         .expect("failed to build Gamma shell");
 
     app.run(|app_handle, event| match event {
-        RunEvent::Exit => kill_backend(app_handle),
-        RunEvent::ExitRequested { .. } => kill_backend(app_handle),
+        // Ambos eventos piden la parada; el segundo ya no encuentra proceso y no hace nada.
+        RunEvent::Exit => stop_backend_on_exit(app_handle),
+        RunEvent::ExitRequested { .. } => stop_backend_on_exit(app_handle),
         _ => {}
     });
 }
@@ -967,16 +975,39 @@ fn python_path(repo_root: &Path) -> Result<PathBuf, String> {
     ))
 }
 
-fn kill_backend(app: &AppHandle) {
+/// Para el backend al cerrar la app: cierra su stdin (uvicorn termina las peticiones abiertas y
+/// ejecuta runtime.shutdown()) y solo lo termina a la fuerza si no sale en EXIT_STOP_TIMEOUT.
+/// En desarrollo, matar el lanzador python.exe del venv podía dejar huérfano el intérprete real
+/// con el puerto ocupado; con stdin cerrado salen los dos.
+fn stop_backend_on_exit(app: &AppHandle) {
     let state = app.state::<DesktopState>();
-    let mut guard = match state.child.lock() {
-        Ok(guard) => guard,
-        Err(_) => return,
+    let log_dir = state
+        .session
+        .lock()
+        .ok()
+        .and_then(|session| session.as_ref().map(|session| session.launch.log_dir.clone()));
+    let Some((outcome, elapsed)) = stop_child_slot(&state.child, EXIT_STOP_TIMEOUT) else {
+        return;
     };
-    if let Some(mut child) = guard.take() {
-        let _ = child.kill();
-        let _ = child.wait();
+    if let Some(log_dir) = log_dir {
+        let _ = record_exit_outcome(&log_dir, outcome, elapsed);
     }
+}
+
+/// Núcleo de la parada al salir, sin estado de Tauri para poder probarlo con procesos reales.
+/// Devuelve None si no había backend que parar.
+fn stop_child_slot(slot: &Mutex<Option<Child>>, timeout: Duration) -> Option<(StopOutcome, Duration)> {
+    let mut child = slot.lock().ok()?.take()?;
+    let started = Instant::now();
+    let outcome = stop_backend_gracefully(&mut child, timeout);
+    Some((outcome, started.elapsed()))
+}
+
+fn record_exit_outcome(log_dir: &Path, outcome: StopOutcome, elapsed: Duration) -> std::io::Result<()> {
+    fs::write(
+        log_dir.join(EXIT_OUTCOME_FILE),
+        format!("{} after {} ms\n", outcome.label(), elapsed.as_millis()),
+    )
 }
 
 impl Drop for DesktopState {
@@ -1227,6 +1258,51 @@ mod tests {
         let error = wait_for_port_release(port, Duration::from_millis(400)).unwrap_err();
         assert!(error.contains(&format!("Port {port}")), "{error}");
         drop(listener);
+    }
+
+    #[test]
+    fn exit_stops_the_backend_through_stdin_and_records_it() {
+        let root = temp_root("exit");
+        let session = fake_session(&root);
+        let mut child = spawn_backend(
+            &session.launch,
+            session.api_port,
+            &session.api_session_token,
+        )
+        .unwrap();
+        let health_url = format!("{}/health", session.api_base);
+        wait_for_health(&mut child, &health_url, &session.launch).unwrap();
+        let pid = child.id();
+        let slot = Mutex::new(Some(child));
+
+        let (outcome, elapsed) = stop_child_slot(&slot, Duration::from_secs(10)).unwrap();
+        record_exit_outcome(&session.launch.log_dir, outcome, elapsed).unwrap();
+
+        assert_eq!(outcome, StopOutcome::Graceful);
+        assert!(slot.lock().unwrap().is_none(), "the backend must leave the slot");
+        // El backend falso anota "stop" solo cuando sale por el EOF de stdin, no si lo matan.
+        let journal = fs::read_to_string(session.launch.cache_dir.join("journal.txt")).unwrap();
+        assert_eq!(journal.lines().last(), Some(format!("stop {pid}").as_str()), "{journal}");
+        let recorded = fs::read_to_string(session.launch.log_dir.join(EXIT_OUTCOME_FILE)).unwrap();
+        assert!(recorded.starts_with("graceful after "), "{recorded}");
+        // El puerto queda libre para el próximo arranque.
+        wait_for_port_release(session.api_port, Duration::from_secs(5)).unwrap();
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn exit_forces_a_backend_that_ignores_stdin() {
+        let slot = Mutex::new(Some(spawn_helper("ignore-stdin")));
+        let (outcome, elapsed) = stop_child_slot(&slot, Duration::from_millis(500)).unwrap();
+        assert_eq!(outcome, StopOutcome::Forced);
+        assert!(elapsed >= Duration::from_millis(500));
+        assert!(slot.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn exit_without_a_backend_does_nothing() {
+        let slot: Mutex<Option<Child>> = Mutex::new(None);
+        assert!(stop_child_slot(&slot, Duration::from_secs(1)).is_none());
     }
 
     #[test]
