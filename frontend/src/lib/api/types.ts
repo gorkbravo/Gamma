@@ -1954,6 +1954,8 @@ export interface CryptoToken {
   categories: string[];
   narrative_labels: string[];
   layer_bucket: string | null;
+  /** Stablecoin o activo tokenizado: no puntúa ni entra en los rankings de flujo (GUA-20261202-6). */
+  asset_class?: "stablecoin" | "tokenized_asset" | null;
   turnover_ratio_24h: number | null;
   fdv_premium_ratio: number | null;
   screen_score: number | null;
@@ -1962,6 +1964,8 @@ export interface CryptoToken {
   retrieved_at: string | null;
   origin: string;
   transformation_note: string | null;
+  /** Avisos visibles: copia guardada servida o detalle no disponible (GUA-20261202-10). */
+  warnings?: string[];
 }
 
 export interface CryptoWorkspaceResponse {
@@ -1984,6 +1988,8 @@ export interface CryptoPricePoint {
 export interface CryptoPriceHistoryResponse {
   token_id: string;
   points: CryptoPricePoint[];
+  /** Copia guardada servida porque CoinGecko falló (GUA-20261202-10). */
+  warnings?: string[];
 }
 
 export interface CryptoDexPool {
@@ -2004,6 +2010,14 @@ export interface CryptoDexPool {
   buyers_24h: number;
   sellers_24h: number;
   pool_created_at: string | null;
+  base_address?: string | null;
+  quote_address?: string | null;
+  quote_price_usd?: number | null;
+  /** Precio del token elegido en este pool, del lado del par en el que está (GUA-20261202-8). */
+  venue_side?: "base" | "quote" | null;
+  venue_price_usd?: number | null;
+  venue_price_basis?: "contract" | "symbol" | null;
+  venue_price_deviation_pct?: number | null;
   source_provider: string;
   retrieved_at: string | null;
   origin: string;

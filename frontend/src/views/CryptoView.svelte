@@ -23,10 +23,16 @@
   import {
     buildLayerTreemap,
     buildSyntheticPreviewRows,
+    cryptoAssetClassLabel,
+    cryptoCategoryChips,
+    cryptoNotices,
     cryptoSortMetricLabel,
-    flowLeaderboardScore,
+    flowExclusionNote,
+    flowLeaders,
+    formatCryptoPrice,
     medianNumbers,
     narrativePresetText,
+    poolVenuePrice,
     sumNullableNumbers,
     type BasketPreset,
     type CryptoMode,
@@ -235,7 +241,9 @@
   });
 
   $: screenTokens = workspace?.tokens ?? [];
-  $: screenWarnings = workspace?.warnings ?? [];
+  // La cabecera muestra los avisos de la pantalla y los del token elegido (copias guardadas, detalle ausente).
+  $: screenWarnings = cryptoNotices(workspace?.warnings, detail?.warnings, history?.warnings);
+  $: detailCategoryChips = cryptoCategoryChips(detail?.categories, detail?.narrative_labels);
   $: totalScreenMarketCap = sumNullableNumbers(screenTokens.map((token) => token.market_cap));
   $: totalScreenVolume = sumNullableNumbers(screenTokens.map((token) => token.total_volume));
   $: advancers = screenTokens.filter((token) => (token.price_change_pct_24h ?? 0) > 0).length;
@@ -247,7 +255,9 @@
     ? screenTokens.reduce((sum, token) => sum + ((token.turnover_ratio_24h ?? 0) * (token.market_cap ?? 0)), 0) / Math.max(totalScreenMarketCap, 1)
     : null;
   $: medianMove = medianNumbers(screenTokens.map((token) => token.price_change_pct_24h));
-  $: topFlowToken = [...screenTokens].sort((left, right) => flowLeaderboardScore(right) - flowLeaderboardScore(left))[0] ?? null;
+  // Los rankings de flujo dejan fuera stablecoins y activos tokenizados, y lo dicen (GUA-20261202-6).
+  $: topFlowToken = flowLeaders(screenTokens, 1)[0] ?? null;
+  $: flowExclusion = flowExclusionNote(screenTokens);
   $: strongestNarrative = [...(workspace?.narratives ?? [])].sort((left, right) => (right.market_cap_change_pct_24h ?? -999) - (left.market_cap_change_pct_24h ?? -999))[0] ?? null;
   $: btcToken = screenTokens.find((token) => token.symbol.toLowerCase() === "btc") ?? null;
   $: ethToken = screenTokens.find((token) => token.symbol.toLowerCase() === "eth") ?? null;
@@ -259,7 +269,7 @@
   ] satisfies HeadlineMetric[];
   $: sortMetricLabel = cryptoSortMetricLabel(sortBy);
   $: layerTreemap = buildLayerTreemap(screenTokens, sortBy);
-  $: flowLeaderboard = [...screenTokens].sort((left, right) => flowLeaderboardScore(right) - flowLeaderboardScore(left)).slice(0, 10);
+  $: flowLeaderboard = flowLeaders(screenTokens, 10);
   $: narrativeLeaderboard = [...(workspace?.narratives ?? [])].sort((left, right) => (right.volume_24h ?? 0) - (left.volume_24h ?? 0)).slice(0, 6);
   $: focusRows = [
     { label: "Weighted Move", value: pct(weightedMove), body: `${advancers} advancing, ${decliners} declining`, tone: toneClass(weightedMove) },
@@ -439,12 +449,12 @@
                     {#if workspace?.tokens?.length}
                       {#each workspace.tokens as token}
                         <tr class:selected={token.token_id === detail?.token_id} on:click={() => chooseToken(token.token_id)} tabindex="0" on:keydown={(event) => activateRowOnKey(event, () => chooseToken(token.token_id))}>
-                          <td><div class="market-title"><strong>{token.name}</strong><small>{token.symbol.toUpperCase()}{rowContext(token.layer_bucket ?? token.chain)}</small></div></td>
-                          <td class:absent={money(token.current_price, token.current_price && token.current_price < 5 ? 4 : 2) === "N/A"}>{money(token.current_price, token.current_price && token.current_price < 5 ? 4 : 2)}</td>
+                          <td><div class="market-title"><strong>{token.name}</strong><small>{token.symbol.toUpperCase()}{rowContext(cryptoAssetClassLabel(token) ?? token.layer_bucket ?? token.chain)}</small></div></td>
+                          <td class:absent={formatCryptoPrice(token.current_price) === "N/A"}>{formatCryptoPrice(token.current_price)}</td>
                           <td class={toneClass(token.price_change_pct_24h)} class:absent={pct(token.price_change_pct_24h) === "N/A"}>{pct(token.price_change_pct_24h)}</td>
                           <td class:absent={compactMoney(token.market_cap) === "N/A"}>{compactMoney(token.market_cap)}</td>
                           <td class:absent={ratio(token.turnover_ratio_24h) === "N/A"}>{ratio(token.turnover_ratio_24h)}</td>
-                          <td>{token.screen_score?.toFixed(1) ?? "N/A"}</td>
+                          <td class:absent={token.screen_score == null} title={cryptoAssetClassLabel(token) ? "Stablecoins and tokenized assets are not scored" : undefined}>{token.screen_score?.toFixed(1) ?? "N/A"}</td>
                         </tr>
                       {/each}
                     {:else}
@@ -486,7 +496,7 @@
             <article class="panel is-flush table-panel">
               <div class="table-header">
                 <span>Flow Proxy Leaders</span>
-                <small>Gamma turnover + move proxy</small>
+                <small>Turnover + move proxy{flowExclusion ? `; ${flowExclusion}` : ""}</small>
               </div>
 
               <div class="table-wrap overview-table-wrap">
@@ -513,7 +523,7 @@
                           <td class={toneClass(token.price_change_pct_24h)} class:absent={pct(token.price_change_pct_24h) === "N/A"}>{pct(token.price_change_pct_24h)}</td>
                           <td class:absent={ratio(token.turnover_ratio_24h) === "N/A"}>{ratio(token.turnover_ratio_24h)}</td>
                           <td class:absent={compactMoney(token.total_volume) === "N/A"}>{compactMoney(token.total_volume)}</td>
-                          <td>{token.screen_score?.toFixed(1) ?? "N/A"}</td>
+                          <td class:absent={token.screen_score == null} title={cryptoAssetClassLabel(token) ? "Stablecoins and tokenized assets are not scored" : undefined}>{token.screen_score?.toFixed(1) ?? "N/A"}</td>
                         </tr>
                       {/each}
                     {:else}
@@ -584,7 +594,7 @@
             {:else}
               <div class="stat is-large hero-stat">
                 <span>Price</span>
-                <strong class:absent={money(detail?.current_price, detail?.current_price && detail.current_price < 5 ? 4 : 2) === "N/A"}>{money(detail?.current_price, detail?.current_price && detail.current_price < 5 ? 4 : 2)}</strong>
+                <strong class:absent={formatCryptoPrice(detail?.current_price) === "N/A"}>{formatCryptoPrice(detail?.current_price)}</strong>
                 <small class={toneClass(detail?.price_change_pct_24h)}>{pct(detail?.price_change_pct_24h)} 24H</small>
               </div>
               <div class="stat is-large hero-stat">
@@ -604,7 +614,7 @@
               </div>
               <div class="stat is-large hero-stat">
                 <span>24H Range</span>
-                <strong>{money(detail?.low_24h, 2)}–{money(detail?.high_24h, 2)}</strong>
+                <strong>{formatCryptoPrice(detail?.low_24h)}–{formatCryptoPrice(detail?.high_24h)}</strong>
                 <small>Rank #{detail?.market_cap_rank ?? "N/A"}</small>
               </div>
             {/if}
@@ -703,7 +713,7 @@
               {#each detail?.narrative_labels ?? [] as tag}
                 <span class="tag-chip accent-chip">{tag}</span>
               {/each}
-              {#each detail?.categories ?? [] as tag}
+              {#each detailCategoryChips as tag}
                 <span class="tag-chip">{tag}</span>
               {/each}
             </div>
@@ -840,21 +850,24 @@
             <div class="table-wrap">
               <table class="data-table is-sticky is-relaxed is-body-text is-top is-open-end">
                 <thead>
-                  <tr><th>Pool</th><th>DEX</th><th>Reserve</th><th>Vol 24H</th><th>Buys / Sells</th></tr>
+                  <tr><th>Pool</th><th>DEX</th><th>Price</th><th>Reserve</th><th>Vol 24H</th><th>Buys / Sells</th></tr>
                 </thead>
                 <tbody>
                   {#if liquidity?.pools?.length}
                     {#each liquidity.pools.slice(0, 8) as pool}
+                      {@const venue = poolVenuePrice(pool)}
                       <tr>
                         <td><div class="market-title"><strong>{pool.pair_name}</strong><small>{pool.network}</small></div></td>
                         <td>{pool.dex}</td>
+                        <!-- Precio del token elegido en este pool y su desviación del agregado (GUA-20261202-8). -->
+                        <td><div class="market-title"><strong class:absent={venue.price === "N/A"}>{venue.price}</strong>{#if venue.meta}<small class={venue.tone}>{venue.meta}</small>{/if}</div></td>
                         <td class:absent={compactMoney(pool.reserve_usd) === "N/A"}>{compactMoney(pool.reserve_usd)}</td>
                         <td class:absent={compactMoney(pool.volume_24h) === "N/A"}>{compactMoney(pool.volume_24h)}</td>
                         <td>{pool.buys_24h}/{pool.sells_24h}</td>
                       </tr>
                     {/each}
                   {:else}
-                    <tr><td colspan="5">No matched DEX pools yet.</td></tr>
+                    <tr><td colspan="6">No matched DEX pools yet.</td></tr>
                   {/if}
                 </tbody>
               </table>
@@ -907,7 +920,7 @@
           <article class="panel is-flush table-panel">
             <div class="table-header">
               <span>Flow Leaderboard</span>
-              <small>Turnover-led ranking</small>
+              <small>Turnover-led ranking{flowExclusion ? `; ${flowExclusion}` : ""}</small>
             </div>
 
             <div class="table-wrap compact-wrap">
@@ -1065,12 +1078,12 @@
                 {#if workspace?.tokens?.length}
                   {#each workspace.tokens as token}
                     <tr class:selected={token.token_id === detail?.token_id} on:click={() => chooseToken(token.token_id)} tabindex="0" on:keydown={(event) => activateRowOnKey(event, () => chooseToken(token.token_id))}>
-                      <td><div class="market-title"><strong>{token.name}</strong><small>{token.symbol.toUpperCase()}{rowContext(token.layer_bucket ?? token.chain)}</small></div></td>
-                      <td class:absent={money(token.current_price, token.current_price && token.current_price < 5 ? 4 : 2) === "N/A"}>{money(token.current_price, token.current_price && token.current_price < 5 ? 4 : 2)}</td>
+                      <td><div class="market-title"><strong>{token.name}</strong><small>{token.symbol.toUpperCase()}{rowContext(cryptoAssetClassLabel(token) ?? token.layer_bucket ?? token.chain)}</small></div></td>
+                      <td class:absent={formatCryptoPrice(token.current_price) === "N/A"}>{formatCryptoPrice(token.current_price)}</td>
                       <td class={toneClass(token.price_change_pct_24h)} class:absent={pct(token.price_change_pct_24h) === "N/A"}>{pct(token.price_change_pct_24h)}</td>
                       <td class:absent={compactMoney(token.market_cap) === "N/A"}>{compactMoney(token.market_cap)}</td>
                       <td class:absent={ratio(token.turnover_ratio_24h) === "N/A"}>{ratio(token.turnover_ratio_24h)}</td>
-                      <td>{token.screen_score?.toFixed(1) ?? "N/A"}</td>
+                      <td class:absent={token.screen_score == null} title={cryptoAssetClassLabel(token) ? "Stablecoins and tokenized assets are not scored" : undefined}>{token.screen_score?.toFixed(1) ?? "N/A"}</td>
                     </tr>
                   {/each}
                 {:else}
@@ -1387,7 +1400,8 @@
 
   .headline-kpi-meta.warning,
   .stat small.warning,
-  .hero-stat small.warning {
+  .hero-stat small.warning,
+  .market-title small.warning {
     color: var(--warning);
   }
 

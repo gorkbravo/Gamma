@@ -1216,6 +1216,9 @@ def test_crypto_workspace_and_token_endpoints(tmp_path):
             del force_refresh
             return _crypto_token() if token_id == "solana" else None
 
+        def get_price_history_with_warnings(self, token_id: str, *, days: int = 30, force_refresh: bool = False):
+            return self.get_price_history(token_id, days=days, force_refresh=force_refresh), []
+
         def get_price_history(self, token_id: str, *, days: int = 30, force_refresh: bool = False):
             del force_refresh
             if token_id != "solana":
@@ -1372,6 +1375,29 @@ def test_crypto_workspace_and_token_endpoints(tmp_path):
         assert comparison.json()["target_kind"] == "basket"
         assert synthetic.status_code == 200
         assert synthetic.json()["benchmark_token_id"] == "bitcoin"
+    finally:
+        runtime.shutdown()
+
+
+def test_crypto_provider_rate_limit_is_a_readable_503_with_cors(tmp_path):
+    # GUA-20261202-10: un 429 de CoinGecko sin copia guardada salía como 500 sin cabeceras CORS.
+    from src.services.crypto_adapters import CryptoProviderUnavailableError
+
+    client, runtime = _build_test_client(tmp_path)
+
+    class RateLimitedCryptoService:
+        def get_token_detail(self, token_id: str, *, force_refresh: bool = False):
+            del token_id, force_refresh
+            raise CryptoProviderUnavailableError("CoinGecko", RuntimeError("HTTP Error 429: Too Many Requests"))
+
+    runtime.crypto_service = RateLimitedCryptoService()
+    try:
+        response = client.get("/crypto/tokens/dogecoin", headers={"Origin": "http://127.0.0.1:5173"})
+
+        assert response.status_code == 503
+        assert response.json()["detail"].startswith("CoinGecko is rate-limiting Gamma's requests (HTTP 429)")
+        assert response.headers["retry-after"] == "60"
+        assert response.headers["access-control-allow-origin"] == "http://127.0.0.1:5173"
     finally:
         runtime.shutdown()
 

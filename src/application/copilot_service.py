@@ -11439,6 +11439,7 @@ class CopilotService:
                 "price_change_pct_30d": detail.price_change_pct_30d,
                 "screen_score": detail.screen_score,
                 "screen_rationale": detail.screen_rationale,
+                "asset_class": detail.asset_class,
                 "categories": list(detail.categories[:8]),
             },
             "price_history_summary": self._crypto_price_history_summary(history),
@@ -11457,6 +11458,10 @@ class CopilotService:
                         "reserve_usd": row.reserve_usd,
                         "volume_24h": row.volume_24h,
                         "price_change_pct_24h": row.price_change_pct_24h,
+                        # Precio del token elegido en el pool y su desviación del agregado (GUA-20261202-8).
+                        "venue_price_usd": row.venue_price_usd,
+                        "venue_price_basis": row.venue_price_basis,
+                        "venue_price_deviation_pct": row.venue_price_deviation_pct,
                     }
                     for row in (liquidity.pools[:5] if liquidity else [])
                 ],

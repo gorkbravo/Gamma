@@ -3,9 +3,11 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
@@ -36,6 +38,8 @@ _CATEGORY_MEMBER_PAGE_SIZE = 250
 # Sin clave, la API pública de CoinGecko responde 429 tras unas cinco llamadas seguidas
 # (comprobado el 2026-12-02), así que cada carga pide como mucho dos listas de miembros nuevas.
 _PUBLIC_MEMBER_FETCH_BUDGET = 2
+# Clave de la lista de mercados de la pantalla: `list_tokens` siempre pide 250 filas en la práctica.
+_SCREEN_MARKET_TARGET = 250
 
 # Cada narrativa apunta a una categoría concreta de CoinGecko por su id. Las palabras clave solo
 # sirven de respaldo si el id desaparece, y se comparan como palabras completas: con subcadenas,
@@ -50,6 +54,133 @@ _PREFERRED_NARRATIVES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("Gaming", "gaming", ("gaming", "gamefi")),
     ("Meme", "meme-token", ("meme", "memecoin")),
 )
+
+# GUA-20261202-6: categorías de CoinGecko cuyos miembros no miden flujo de investigación cripto. La rotación
+# de una stablecoin es liquidación y un activo tokenizado sigue un precio fuera de la cadena. La categoría
+# "tokenized-products" es "Tokenized Assets" (fondos, crédito, oro, acciones); no incluye BTC ni ETH
+# envueltos (comprobado el 2026-12-03).
+_ASSET_CLASS_CATEGORIES: tuple[tuple[str, str], ...] = (
+    ("stablecoin", "stablecoins"),
+    ("tokenized_asset", "tokenized-products"),
+)
+
+
+class CryptoProviderUnavailableError(RuntimeError):
+    """El proveedor no respondió y Gamma no guarda copia del dato (GUA-20261202-10).
+
+    La API lo convierte en un 503 con este texto, en lugar de un 500 sin cabeceras CORS.
+    """
+
+    def __init__(self, provider_label: str, cause: BaseException) -> None:
+        self.provider_label = provider_label
+        self.rate_limited = _is_rate_limit(cause)
+        if self.rate_limited:
+            message = (
+                f"{provider_label} is rate-limiting Gamma's requests (HTTP 429) and no stored copy of this data "
+                "exists yet. Try again in about a minute."
+            )
+            if provider_label == "CoinGecko":
+                message += " A free CoinGecko Demo key in COINGECKO_API_KEY raises the limit."
+        else:
+            message = f"{provider_label} did not answer ({_describe_error(cause)}) and no stored copy of this data exists yet."
+        super().__init__(message)
+
+
+class _Fetched(NamedTuple):
+    """Carga útil, hora en que se obtuvo y, si se sirvió una copia guardada tras un fallo, la nota que lo dice."""
+
+    payload: Any
+    retrieved_at: datetime
+    fallback_note: str | None = None
+
+
+class _KeyLocks:
+    """Un candado por clave de caché: varias peticiones simultáneas del mismo dato hacen una sola llamada."""
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: dict[str, threading.Lock] = {}
+
+    def lock_for(self, key: str) -> threading.Lock:
+        with self._guard:
+            return self._locks.setdefault(key, threading.Lock())
+
+
+def _cached_entry(cache: CacheService, cache_key: str, *, max_age: timedelta) -> tuple[Any, datetime] | None:
+    """Carga útil guardada y su hora de obtención, si la entrada existe y no supera `max_age`."""
+    cached = cache.get_json_entry(cache_key, max_age=max_age)
+    if isinstance(cached, dict) and isinstance(cached.get("value"), dict):
+        value = cached["value"]
+        if "payload" in value and "retrieved_at" in value:
+            retrieved_at = _parse_datetime(value.get("retrieved_at")) or ensure_utc(now_utc())
+            return value.get("payload"), retrieved_at
+    return None
+
+
+def _single_flight_fetch(
+    *,
+    cache: CacheService,
+    locks: _KeyLocks,
+    cache_key: str,
+    fetch: Callable[[], Any],
+    force_refresh: bool,
+    max_age: timedelta,
+    provider_label: str,
+) -> _Fetched:
+    """Lee la caché o llama al proveedor, con una sola llamada a la vez por clave (GUA-20261202-10).
+
+    Al elegir un token, el frontend pide detalle, historia, liquidez, flujo y comparación a la vez, y
+    cuatro de esas rutas leen el mismo detalle: la primera petición llama y las demás esperan y leen lo
+    que dejó en la caché. Si el proveedor falla, se sirve la copia guardada con una nota visible; sin
+    copia, se lanza `CryptoProviderUnavailableError`.
+    """
+    if not force_refresh:
+        cached = _cached_entry(cache, cache_key, max_age=max_age)
+        if cached is not None:
+            return _Fetched(*cached)
+    requested_at = ensure_utc(now_utc()) or datetime.now(timezone.utc)
+    with locks.lock_for(cache_key):
+        cached = _cached_entry(cache, cache_key, max_age=max_age)
+        # Otra petición trajo el dato mientras esta esperaba; con force_refresh solo vale si es posterior.
+        if cached is not None and (not force_refresh or cached[1] >= requested_at):
+            return _Fetched(*cached)
+        try:
+            payload = fetch()
+        except Exception as exc:
+            stale = _cached_entry(cache, cache_key, max_age=_STALE_FALLBACK_AGE)
+            if stale is not None:
+                return _Fetched(stale[0], stale[1], _fallback_note(provider_label, exc, stale[1]))
+            raise CryptoProviderUnavailableError(provider_label, exc) from exc
+        retrieved_at = ensure_utc(now_utc()) or datetime.now(timezone.utc)
+        cache.set_json(
+            cache_key,
+            {
+                "retrieved_at": retrieved_at.isoformat(),
+                "payload": payload,
+            },
+        )
+        return _Fetched(payload, retrieved_at)
+
+
+def _is_rate_limit(exc: BaseException) -> bool:
+    if isinstance(exc, HTTPError):
+        return exc.code == 429
+    return "429" in str(exc) or "too many requests" in str(exc).lower()
+
+
+def _describe_error(exc: BaseException) -> str:
+    if isinstance(exc, HTTPError):
+        return f"HTTP {exc.code}"
+    text = str(exc).strip()
+    return text[:160] if text else type(exc).__name__
+
+
+def _fallback_note(provider_label: str, exc: BaseException, stored_at: datetime) -> str:
+    """Nota para una copia guardada servida porque el proveedor falló."""
+    stored = (ensure_utc(stored_at) or stored_at).strftime("%Y-%m-%d %H:%M UTC")
+    if _is_rate_limit(exc):
+        return f"{provider_label} is rate-limiting requests (HTTP 429); showing the copy stored at {stored}."
+    return f"{provider_label} did not answer ({_describe_error(exc)}); showing the copy stored at {stored}."
 
 
 def default_json_fetcher(
@@ -90,6 +221,11 @@ class CoinGeckoAdapter:
         self.cache = cache
         self.fetch_json = fetch_json or default_json_fetcher
         self.api_key = str(api_key or os.getenv("COINGECKO_API_KEY", "")).strip() or None
+        self._locks = _KeyLocks()
+        # Última fila de /coins/markets de cada token y cuándo se obtuvo (GUA-20261202-5): el detalle
+        # toma de ella precio y variaciones para usar la misma base que la pantalla.
+        self._market_rows: dict[str, tuple[CryptoTokenRecord, datetime]] = {}
+        self._market_rows_guard = threading.Lock()
 
     def list_tokens(
         self,
@@ -125,13 +261,13 @@ class CoinGeckoAdapter:
             return self.list_tokens(limit=limit, force_refresh=force_refresh)
 
         cache_key = self.cache.make_key("crypto", self.provider, "search", normalized_query.lower())
-        payload, _ = self._fetch_cached_json(
+        payload = self._fetch_cached_json(
             cache_key,
             f"{self._base_url}/search",
             {"query": normalized_query},
             force_refresh=force_refresh,
             max_age=_MARKET_CACHE_AGE,
-        )
+        ).payload
         coins = payload.get("coins", []) if isinstance(payload, dict) else []
         ranked_ids = [
             str(item.get("id") or "").strip()
@@ -169,12 +305,68 @@ class CoinGeckoAdapter:
         rows.sort(key=lambda row: (order_lookup.get(row.token_id, len(order_lookup)), row.market_cap_rank or 9_999_999))
         return rows[:limit]
 
+    def get_market_rows(self, token_ids: list[str], *, force_refresh: bool = False) -> list[CryptoTokenRecord]:
+        """Filas de /coins/markets para varios tokens en una sola llamada (la misma base que la pantalla)."""
+        ids = sorted({str(token_id or "").strip() for token_id in token_ids if str(token_id or "").strip()})
+        if not ids:
+            return []
+        return self._load_market_rows(
+            cache_key=self.cache.make_key("crypto", self.provider, "markets_by_ids", *ids),
+            params={
+                "vs_currency": "usd",
+                "ids": ",".join(ids),
+                "order": "market_cap_desc",
+                "sparkline": "false",
+                "price_change_percentage": "24h,7d,30d",
+            },
+            force_refresh=force_refresh,
+            origin="coingecko.coins.markets",
+            max_age=_MARKET_CACHE_AGE,
+        )
+
+    def cached_market_row(self, token_id: str) -> CryptoTokenRecord | None:
+        """Fila de mercado de un token obtenida hace como mucho `_MARKET_CACHE_AGE`, sin llamar a CoinGecko.
+
+        Primero la que dejó la última carga de la pantalla o de una búsqueda; tras un reinicio, la lista de
+        la pantalla guardada en disco.
+        """
+        normalized_id = str(token_id or "").strip()
+        if not normalized_id:
+            return None
+        now = ensure_utc(now_utc()) or datetime.now(timezone.utc)
+        with self._market_rows_guard:
+            entry = self._market_rows.get(normalized_id)
+        if entry is not None and now - entry[1] <= _MARKET_CACHE_AGE:
+            return entry[0]
+        cached = _cached_entry(
+            self.cache,
+            self.cache.make_key("crypto", self.provider, "markets", str(_SCREEN_MARKET_TARGET)),
+            max_age=_MARKET_CACHE_AGE,
+        )
+        if cached is None or not isinstance(cached[0], list):
+            return None
+        for item in cached[0]:
+            if isinstance(item, dict) and str(item.get("id") or "").strip() == normalized_id:
+                row = self._normalize_market(item, retrieved_at=cached[1], origin="coingecko.coins.markets")
+                self._remember_market_rows([row], cached[1])
+                return row
+        return None
+
+    def _remember_market_rows(self, rows: list[CryptoTokenRecord], fetched_at: datetime) -> None:
+        with self._market_rows_guard:
+            for row in rows:
+                if not row.token_id:
+                    continue
+                previous = self._market_rows.get(row.token_id)
+                if previous is None or previous[1] <= fetched_at:
+                    self._market_rows[row.token_id] = (row, fetched_at)
+
     def get_token(self, token_id: str, *, force_refresh: bool = False) -> CryptoTokenRecord | None:
         normalized_id = str(token_id or "").strip()
         if not normalized_id:
             return None
         cache_key = self.cache.make_key("crypto", self.provider, "detail", normalized_id)
-        payload, retrieved_at = self._fetch_cached_json(
+        fetched = self._fetch_cached_json(
             cache_key,
             f"{self._base_url}/coins/{normalized_id}",
             {
@@ -188,9 +380,13 @@ class CoinGeckoAdapter:
             force_refresh=force_refresh,
             max_age=_DETAIL_CACHE_AGE,
         )
+        payload = fetched.payload
         if not isinstance(payload, dict) or not payload:
             return None
-        return self._normalize_detail(payload, retrieved_at=retrieved_at, origin="coingecko.coins.detail")
+        record = self._normalize_detail(payload, retrieved_at=fetched.retrieved_at, origin="coingecko.coins.detail")
+        if fetched.fallback_note:
+            record = replace(record, warnings=[fetched.fallback_note])
+        return record
 
     def get_price_history(
         self,
@@ -199,12 +395,22 @@ class CoinGeckoAdapter:
         days: int = 30,
         force_refresh: bool = False,
     ) -> list[CryptoPricePoint]:
+        return self.get_price_history_result(token_id, days=days, force_refresh=force_refresh)[0]
+
+    def get_price_history_result(
+        self,
+        token_id: str,
+        *,
+        days: int = 30,
+        force_refresh: bool = False,
+    ) -> tuple[list[CryptoPricePoint], list[str]]:
+        """Historia diaria y avisos (una copia guardada servida porque CoinGecko falló)."""
         normalized_id = str(token_id or "").strip()
         if not normalized_id:
-            return []
+            return [], []
         requested_days = min(max(int(days), 1), 365)
         cache_key = self.cache.make_key("crypto", self.provider, "history", normalized_id, str(requested_days))
-        payload, retrieved_at = self._fetch_cached_json(
+        fetched = self._fetch_cached_json(
             cache_key,
             f"{self._base_url}/coins/{normalized_id}/market_chart",
             {
@@ -215,6 +421,7 @@ class CoinGeckoAdapter:
             force_refresh=force_refresh,
             max_age=_HISTORY_CACHE_AGE,
         )
+        payload, retrieved_at = fetched.payload, fetched.retrieved_at
         prices = payload.get("prices", []) if isinstance(payload, dict) else []
         market_caps = {
             int(item[0]): _to_float(item[1])
@@ -248,7 +455,7 @@ class CoinGeckoAdapter:
                 )
             )
         points.sort(key=lambda point: point.timestamp)
-        return points
+        return points, ([fetched.fallback_note] if fetched.fallback_note else [])
 
     def get_narrative_baskets(
         self,
@@ -264,7 +471,7 @@ class CoinGeckoAdapter:
         `member_fetch_budget` limita cuántas listas nuevas se piden en esta llamada (None: el valor por defecto).
         """
         cache_key = self.cache.make_key("crypto", self.provider, "categories")
-        payload, retrieved_at = self._fetch_cached_json(
+        payload, retrieved_at, _ = self._fetch_cached_json(
             cache_key,
             f"{self._base_url}/coins/categories",
             {"order": "market_cap_desc"},
@@ -347,7 +554,11 @@ class CoinGeckoAdapter:
         fallo (casi siempre un 429): una cesta sin lista conserva solo sus tres nombres y el servicio
         lo avisa. Las listas no se vuelven a pedir al refrescar: cambian despacio y gastan cuota.
         """
-        remaining = budget if budget is not None else (len(rows) if self.api_key else _PUBLIC_MEMBER_FETCH_BUDGET)
+        remaining = (
+            budget
+            if budget is not None
+            else (len(rows) + len(_ASSET_CLASS_CATEGORIES) if self.api_key else _PUBLIC_MEMBER_FETCH_BUDGET)
+        )
         # Primero la narrativa filtrada, después las capas (el mapa de capas depende de ellas).
         priority = [_normalize_text(label) for label in priority_labels if label]
         priority += [key for key in ("layer 1", "layer 2", "layer 3") if key not in priority]
@@ -357,19 +568,30 @@ class CoinGeckoAdapter:
             key = _normalize_text(row.label)
             return (priority.index(key) if key in priority else len(priority), index)
 
+        ordered = sorted(enumerate(rows), key=load_order)
+        leading = [(index, row) for index, row in ordered if _normalize_text(row.label) in priority]
+        trailing = [(index, row) for index, row in ordered if _normalize_text(row.label) not in priority]
+        # Tras la narrativa filtrada y las capas van las listas de stablecoins y activos tokenizados, que
+        # sacan esos nombres de los rankings de flujo (GUA-20261202-6). Con presupuesto 0 no se tocan.
+        jobs: list[tuple[int | None, str]] = [(index, row.basket_id) for index, row in leading]
+        if remaining > 0:
+            jobs += [(None, category_id) for _, category_id in _ASSET_CLASS_CATEGORIES]
+        jobs += [(index, row.basket_id) for index, row in trailing]
+
         updated = list(rows)
         fetch_failed = False
-        for index, row in sorted(enumerate(rows), key=load_order):
-            if not row.basket_id:
+        for index, category_id in jobs:
+            if not category_id:
                 continue
             allow_fetch = remaining > 0 and not fetch_failed
-            member_ids, members_retrieved_at, status = self._category_member_ids(row.basket_id, allow_fetch=allow_fetch)
+            member_ids, members_retrieved_at, status = self._category_member_ids(category_id, allow_fetch=allow_fetch)
             if status in {"fetched", "failed"}:
                 remaining -= 1
             if status == "failed":
                 fetch_failed = True
-            if member_ids is None:
+            if member_ids is None or index is None:
                 continue
+            row = rows[index]
             updated[index] = replace(
                 row,
                 member_token_ids=frozenset(member_ids),
@@ -377,6 +599,19 @@ class CoinGeckoAdapter:
                 member_list_capped=len(member_ids) >= _CATEGORY_MEMBER_PAGE_SIZE,
             )
         return updated
+
+    def get_asset_class_members(self) -> dict[str, frozenset[str]]:
+        """Miembros guardados de las categorías de stablecoins y activos tokenizados (GUA-20261202-6).
+
+        Solo lee listas ya guardadas: la pantalla las pide dentro de su presupuesto de listas de miembros.
+        Una clase cuya lista no se ha cargado no aparece en el resultado.
+        """
+        members: dict[str, frozenset[str]] = {}
+        for asset_class, category_id in _ASSET_CLASS_CATEGORIES:
+            member_ids, _, _ = self._category_member_ids(category_id, allow_fetch=False)
+            if member_ids is not None:
+                members[asset_class] = frozenset(member_ids)
+        return members
 
     def _category_member_ids(
         self,
@@ -432,19 +667,23 @@ class CoinGeckoAdapter:
         origin: str,
         max_age: timedelta,
     ) -> list[CryptoTokenRecord]:
-        payload, retrieved_at = self._fetch_cached_json(
+        fetched = self._fetch_cached_json(
             cache_key,
             f"{self._base_url}/coins/markets",
             params,
             force_refresh=force_refresh,
             max_age=max_age,
         )
-        rows = payload if isinstance(payload, list) else []
-        return [
-            self._normalize_market(item, retrieved_at=retrieved_at, origin=origin)
+        rows = fetched.payload if isinstance(fetched.payload, list) else []
+        records = [
+            self._normalize_market(item, retrieved_at=fetched.retrieved_at, origin=origin)
             for item in rows
             if isinstance(item, dict)
         ]
+        self._remember_market_rows(records, fetched.retrieved_at)
+        if fetched.fallback_note:
+            records = [replace(record, warnings=[fetched.fallback_note]) for record in records]
+        return records
 
     def _fetch_cached_json(
         self,
@@ -454,37 +693,20 @@ class CoinGeckoAdapter:
         *,
         force_refresh: bool,
         max_age: timedelta,
-    ) -> tuple[Any, datetime]:
-        if not force_refresh:
-            cached = self._cached_payload(cache_key, max_age=max_age)
-            if cached is not None:
-                return cached
-        try:
-            payload = self.fetch_json(url, params, self._headers())
-        except Exception:
-            cached = self._cached_payload(cache_key, max_age=_STALE_FALLBACK_AGE)
-            if cached is not None:
-                return cached
-            raise
-        retrieved_at = ensure_utc(now_utc()) or datetime.now(timezone.utc)
-        self.cache.set_json(
-            cache_key,
-            {
-                "retrieved_at": retrieved_at.isoformat(),
-                "payload": payload,
-            },
+    ) -> _Fetched:
+        return _single_flight_fetch(
+            cache=self.cache,
+            locks=self._locks,
+            cache_key=cache_key,
+            fetch=lambda: self.fetch_json(url, params, self._headers()),
+            force_refresh=force_refresh,
+            max_age=max_age,
+            provider_label="CoinGecko",
         )
-        return payload, retrieved_at
 
     def _cached_payload(self, cache_key: str, *, max_age: timedelta) -> tuple[Any, datetime] | None:
         """Carga útil guardada y su hora de obtención, si la entrada existe y no supera `max_age`."""
-        cached = self.cache.get_json_entry(cache_key, max_age=max_age)
-        if isinstance(cached, dict) and isinstance(cached.get("value"), dict):
-            value = cached["value"]
-            if "payload" in value and "retrieved_at" in value:
-                retrieved_at = _parse_datetime(value.get("retrieved_at")) or ensure_utc(now_utc())
-                return value.get("payload"), retrieved_at
-        return None
+        return _cached_entry(self.cache, cache_key, max_age=max_age)
 
     def _headers(self) -> dict[str, str]:
         if not self.api_key:
@@ -649,6 +871,7 @@ class GeckoTerminalAdapter:
     def __init__(self, cache: CacheService, fetch_json: JsonFetcher | None = None) -> None:
         self.cache = cache
         self.fetch_json = fetch_json or default_json_fetcher
+        self._locks = _KeyLocks()
 
     def get_liquidity_summary(
         self,
@@ -675,12 +898,14 @@ class GeckoTerminalAdapter:
                     token.contract_address.lower(),
                 )
                 try:
-                    payload, retrieved_at = self._fetch_cached_json(
+                    payload, retrieved_at, fallback_note = self._fetch_cached_json(
                         cache_key,
                         f"{self._base_url}/networks/{network_id}/tokens/{token.contract_address.lower()}/pools",
                         force_refresh=force_refresh,
                         max_age=_MARKET_CACHE_AGE,
                     )
+                    if fallback_note:
+                        warnings.append(fallback_note)
                     pools = self._normalize_pools(payload, retrieved_at=retrieved_at, origin="geckoterminal.token_pools")
                 except Exception as exc:
                     warnings.append(f"Exact DEX pool lookup failed: {exc}")
@@ -694,20 +919,23 @@ class GeckoTerminalAdapter:
             try:
                 query = " ".join(filter(None, [token.name, token.symbol.upper()])).strip()
                 cache_key = self.cache.make_key("crypto", self.provider, "pool_search", _normalize_text(query))
-                payload, retrieved_at = self._fetch_cached_json(
+                payload, retrieved_at, fallback_note = self._fetch_cached_json(
                     cache_key,
                     f"{self._base_url}/search/pools",
                     {"query": query, "page": 1},
                     force_refresh=force_refresh,
                     max_age=_MARKET_CACHE_AGE,
                 )
+                if fallback_note:
+                    warnings.append(fallback_note)
                 candidate_pools = self._normalize_pools(payload, retrieved_at=retrieved_at, origin="geckoterminal.search.pools")
                 pools = [pool for pool in candidate_pools if _pool_matches_token(pool, token)]
             except Exception as exc:
                 warnings.append(f"DEX search fallback failed: {exc}")
 
         pools.sort(key=lambda pool: (-(pool.reserve_usd or 0.0), -(pool.volume_24h or 0.0), pool.dex.lower()))
-        selected_pools = pools[:8]
+        # Cada pool lleva el precio del token elegido, del lado del par en el que está (GUA-20261202-8).
+        selected_pools = [_price_pool_for_token(pool, token) for pool in pools[:8]]
         dominant_pool = selected_pools[0] if selected_pools else None
         return CryptoDexLiquiditySummary(
             token_id=token.token_id,
@@ -726,32 +954,35 @@ class GeckoTerminalAdapter:
             retrieved_at=max((pool.retrieved_at for pool in selected_pools if pool.retrieved_at is not None), default=retrieved_at),
             origin="geckoterminal.liquidity_summary",
             transformation_note=(
-                "Gamma aggregates the top matched pools by reserve_usd and volume_usd. Search-fallback pool matching is heuristic when no exact contract lookup is available."
+                "Gamma aggregates the top matched pools by reserve_usd and volume_usd. Search-fallback pool matching is heuristic when no exact contract lookup is available. "
+                "Each pool's price is the selected token's side of the pair, identified by contract address or, without one, by symbol; "
+                "its deviation is measured against CoinGecko's aggregate price from the screen's markets snapshot, so it includes up to "
+                "20 minutes of timing difference."
             ),
         )
 
     def get_network_map(self, *, force_refresh: bool = False) -> dict[str, str]:
         cache_key = self.cache.make_key("crypto", self.provider, "networks")
-        payload, _ = self._fetch_cached_json(
+        payload = self._fetch_cached_json(
             cache_key,
             f"{self._base_url}/networks",
             {"page": 1},
             force_refresh=force_refresh,
             max_age=_NETWORK_CACHE_AGE,
-        )
+        ).payload
         rows = payload.get("data", []) if isinstance(payload, dict) else []
         mapping: dict[str, str] = {}
         links = payload.get("links") if isinstance(payload, dict) else None
         next_url = links.get("next") if isinstance(links, dict) else None
         while next_url:
             page_key = self.cache.make_key("crypto", self.provider, "networks", _normalize_text(next_url))
-            page_payload, _ = self._fetch_cached_json(
+            page_payload = self._fetch_cached_json(
                 page_key,
                 next_url,
                 None,
                 force_refresh=force_refresh,
                 max_age=_NETWORK_CACHE_AGE,
-            )
+            ).payload
             page_rows = page_payload.get("data", []) if isinstance(page_payload, dict) else []
             rows.extend(page_rows if isinstance(page_rows, list) else [])
             page_links = page_payload.get("links") if isinstance(page_payload, dict) else None
@@ -775,33 +1006,16 @@ class GeckoTerminalAdapter:
         *,
         force_refresh: bool,
         max_age: timedelta,
-    ) -> tuple[Any, datetime]:
-        if not force_refresh:
-            cached = self.cache.get_json_entry(cache_key, max_age=max_age)
-            if isinstance(cached, dict) and isinstance(cached.get("value"), dict):
-                value = cached["value"]
-                if "payload" in value and "retrieved_at" in value:
-                    retrieved_at = _parse_datetime(value.get("retrieved_at")) or ensure_utc(now_utc())
-                    return value.get("payload"), retrieved_at
-        try:
-            payload = self.fetch_json(url, params, None)
-        except Exception:
-            cached = self.cache.get_json_entry(cache_key, max_age=_STALE_FALLBACK_AGE)
-            if isinstance(cached, dict) and isinstance(cached.get("value"), dict):
-                value = cached["value"]
-                if "payload" in value and "retrieved_at" in value:
-                    retrieved_at = _parse_datetime(value.get("retrieved_at")) or ensure_utc(now_utc())
-                    return value.get("payload"), retrieved_at
-            raise
-        retrieved_at = ensure_utc(now_utc()) or datetime.now(timezone.utc)
-        self.cache.set_json(
-            cache_key,
-            {
-                "retrieved_at": retrieved_at.isoformat(),
-                "payload": payload,
-            },
+    ) -> _Fetched:
+        return _single_flight_fetch(
+            cache=self.cache,
+            locks=self._locks,
+            cache_key=cache_key,
+            fetch=lambda: self.fetch_json(url, params, None),
+            force_refresh=force_refresh,
+            max_age=max_age,
+            provider_label="GeckoTerminal",
         )
-        return payload, retrieved_at
 
     @staticmethod
     def _normalize_pools(
@@ -834,6 +1048,9 @@ class GeckoTerminalAdapter:
                     address=str(attributes.get("address") or "").strip(),
                     quote_token_symbol=_quote_symbol_from_pair(pair_name),
                     base_token_price_usd=_to_float(attributes.get("base_token_price_usd")),
+                    base_address=_relationship_address(relationships, "base_token"),
+                    quote_address=_relationship_address(relationships, "quote_token"),
+                    quote_price_usd=_to_float(attributes.get("quote_token_price_usd")),
                     fdv_usd=_to_float(attributes.get("fdv_usd")),
                     market_cap_usd=_to_float(attributes.get("market_cap_usd")),
                     reserve_usd=_to_float(attributes.get("reserve_in_usd")),
@@ -907,6 +1124,60 @@ def _pool_matches_token(pool: CryptoDexPoolRecord, token: CryptoTokenRecord) -> 
     if f"{symbol} /" in pair_name or f"/ {symbol}" in pair_name or pair_name.startswith(f"{symbol} "):
         return True
     return symbol in {part.strip().upper() for part in pair_name.split("/")}
+
+
+def _relationship_address(relationships: dict[str, Any], key: str) -> str | None:
+    """Dirección de un lado del par: GeckoTerminal escribe su id como "<red>_<dirección>"."""
+    payload = relationships.get(key) if isinstance(relationships.get(key), dict) else {}
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    identifier = str(data.get("id") or "").strip()
+    # Algunas redes llevan "_" en su id (polygon_pos); las direcciones no, así que se corta por el último.
+    address = identifier.rpartition("_")[2] if "_" in identifier else ""
+    return address or None
+
+
+def _pair_symbols(pair_name: str) -> tuple[str | None, str | None]:
+    """Símbolos base y cotizado del nombre del par, sin la comisión: "PEPE / WETH 0.3%" da PEPE y WETH."""
+    parts = [re.sub(r"\s+\d.*$", "", part.strip()).strip().upper() for part in pair_name.split("/")]
+    if len(parts) < 2:
+        return None, None
+    return parts[0] or None, parts[1] or None
+
+
+def _price_pool_for_token(pool: CryptoDexPoolRecord, token: CryptoTokenRecord) -> CryptoDexPoolRecord:
+    """Precio del token elegido en este pool, del lado del par en el que está (GUA-20261202-8).
+
+    `base_token_price_usd` es el precio del token base: en "ARRKY / PEPE" es el de ARRKY, un 86 % por
+    debajo de PEPE. El lado sale del contrato cuando el token lo tiene; si no, del símbolo, y un par con
+    el símbolo en los dos lados queda sin precio. La desviación se mide frente al precio agregado de
+    CoinGecko. La variación 24H de GeckoTerminal es la del token base, así que solo se conserva cuando el
+    token elegido es el base.
+    """
+    side: str | None = None
+    basis: str | None = None
+    contract = (token.contract_address or "").strip().lower()
+    if contract:
+        if (pool.base_address or "").lower() == contract:
+            side, basis = "base", "contract"
+        elif (pool.quote_address or "").lower() == contract:
+            side, basis = "quote", "contract"
+    if side is None:
+        base_symbol, quote_symbol = _pair_symbols(pool.pair_name)
+        symbol = token.symbol.strip().upper()
+        if symbol and (base_symbol == symbol) != (quote_symbol == symbol):
+            side, basis = ("base" if base_symbol == symbol else "quote"), "symbol"
+    price = pool.base_token_price_usd if side == "base" else pool.quote_price_usd if side == "quote" else None
+    deviation = None
+    if price is not None and token.current_price:
+        deviation = round((price / token.current_price - 1.0) * 100.0, 4)
+    return replace(
+        pool,
+        venue_side=side,
+        venue_price_usd=price,
+        venue_price_basis=basis if price is not None else None,
+        venue_price_deviation_pct=deviation,
+        price_change_pct_24h=pool.price_change_pct_24h if side == "base" else None,
+    )
 
 
 def _quote_symbol_from_pair(pair_name: str) -> str | None:

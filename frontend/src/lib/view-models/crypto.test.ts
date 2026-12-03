@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { CryptoToken } from "../api/types";
-import { buildLayerTreemap, treemapArea } from "./crypto";
+import {
+  buildLayerTreemap,
+  cryptoAssetClassLabel,
+  cryptoCategoryChips,
+  cryptoNotices,
+  flowExclusionNote,
+  flowLeaders,
+  formatCryptoPrice,
+  poolVenuePrice,
+  treemapArea
+} from "./crypto";
 
 describe("buildLayerTreemap", () => {
   it("sizes tiles by market cap inside a layer", () => {
@@ -98,3 +108,94 @@ function makeToken(overrides: Partial<CryptoToken>): CryptoToken {
     ...overrides
   };
 }
+
+// GUA-20261202-4: PEPE (3,44e-6) se leía "$0.00" en la tabla y en Deep Dive.
+describe("formatCryptoPrice", () => {
+  it("keeps four significant figures below one cent", () => {
+    expect(formatCryptoPrice(3.44e-6)).toBe("$0.00000344");
+    expect(formatCryptoPrice(3.4e-6)).toBe("$0.0000034");
+    expect(formatCryptoPrice(0.0012345)).toBe("$0.001235");
+  });
+
+  it("uses up to four decimals below 5 USD and two above", () => {
+    expect(formatCryptoPrice(0.5123)).toBe("$0.5123");
+    expect(formatCryptoPrice(1.2)).toBe("$1.20");
+    expect(formatCryptoPrice(59573.42)).toBe("$59,573.42");
+  });
+
+  it("separates a zero price from a missing one", () => {
+    expect(formatCryptoPrice(0)).toBe("$0.00");
+    expect(formatCryptoPrice(null)).toBe("N/A");
+    expect(formatCryptoPrice(Number.NaN)).toBe("N/A");
+  });
+});
+
+// GUA-20261202-9: la narrativa "Meme" y la categoría "Meme" de CoinGecko salían como dos chips.
+describe("cryptoCategoryChips", () => {
+  it("drops categories that repeat a narrative label", () => {
+    expect(cryptoCategoryChips(["Meme", "Ethereum Ecosystem", "meme"], ["Meme"])).toEqual(["Ethereum Ecosystem"]);
+    expect(cryptoCategoryChips(null, ["Meme"])).toEqual([]);
+  });
+});
+
+// GUA-20261202-10: los avisos del token se suman a los de la pantalla sin repetirse.
+describe("cryptoNotices", () => {
+  it("merges screen, detail and history warnings once each", () => {
+    const stored = "CoinGecko is rate-limiting requests (HTTP 429); showing the copy stored at 2026-12-02 16:05 UTC.";
+    expect(cryptoNotices(["Screen note"], [stored], [stored, ""], undefined)).toEqual(["Screen note", stored]);
+  });
+});
+
+
+describe("flow rankings without stablecoins (GUA-20261202-6)", () => {
+  const token = (token_id: string, turnover: number, asset_class: CryptoToken["asset_class"] = null) =>
+    ({
+      token_id,
+      symbol: token_id,
+      asset_class,
+      turnover_ratio_24h: turnover,
+      price_change_pct_24h: 1,
+      total_volume: 1_000_000
+    }) as CryptoToken;
+
+  it("leaves stablecoins and tokenized assets out of the flow ranking", () => {
+    const tokens = [token("tether", 0.66, "stablecoin"), token("pepe", 0.2), token("paxg", 0.9, "tokenized_asset"), token("doge", 0.3)];
+    expect(flowLeaders(tokens, 5).map((row) => row.token_id)).toEqual(["doge", "pepe"]);
+    expect(flowExclusionNote(tokens)).toBe("excludes 1 stablecoin and 1 tokenized asset");
+    expect(flowExclusionNote([token("a", 1, "stablecoin"), token("b", 1, "stablecoin")])).toBe("excludes 2 stablecoins");
+    expect(flowExclusionNote([token("pepe", 0.2)])).toBeNull();
+  });
+
+  it("labels the asset class", () => {
+    expect(cryptoAssetClassLabel({ asset_class: "stablecoin" })).toBe("Stablecoin");
+    expect(cryptoAssetClassLabel({ asset_class: "tokenized_asset" })).toBe("Tokenized asset");
+    expect(cryptoAssetClassLabel({ asset_class: null })).toBeNull();
+    expect(cryptoAssetClassLabel(null)).toBeNull();
+  });
+});
+
+describe("pool venue price (GUA-20261202-8)", () => {
+  it("shows the token's price in the pool and its deviation from the aggregate", () => {
+    expect(poolVenuePrice({ venue_price_usd: 0.00000341, venue_price_deviation_pct: 0.2941, venue_price_basis: "contract" })).toEqual({
+      price: "$0.00000341",
+      meta: "+0.29% vs agg.",
+      tone: ""
+    });
+  });
+
+  it("marks a large deviation and a symbol-only match", () => {
+    expect(poolVenuePrice({ venue_price_usd: 81194.61, venue_price_deviation_pct: 49.43, venue_price_basis: "symbol" })).toEqual({
+      price: "$81,194.61",
+      meta: "+49.4% vs agg. | symbol match",
+      tone: "warning"
+    });
+  });
+
+  it("says when the pair side is unclear", () => {
+    expect(poolVenuePrice({ venue_price_usd: null, venue_price_deviation_pct: null, venue_price_basis: null })).toEqual({
+      price: "N/A",
+      meta: "pair side unclear",
+      tone: ""
+    });
+  });
+});

@@ -22,7 +22,7 @@ from src.models.crypto import (
     CryptoTokenRecord,
     CryptoWorkspaceResult,
 )
-from src.services.crypto_adapters import CoinGeckoAdapter, GeckoTerminalAdapter
+from src.services.crypto_adapters import CoinGeckoAdapter, CryptoProviderUnavailableError, GeckoTerminalAdapter
 
 
 # Palabras clave por narrativa, ya en forma de palabras (ver `_word_text`). Se comparan como
@@ -72,6 +72,77 @@ _FALLBACK_LAYER_3_IDS = {
     "orbs",
 }
 
+# GUA-20261202-6: respaldo mientras no se han cargado las listas de miembros de CoinGecko ("Stablecoins" y
+# "Tokenized Assets"). Solo nombres comprobados en su lista de mercados del 2026-12-03 (símbolo, precio y,
+# para los activos tokenizados, la lista de la categoría).
+_FALLBACK_STABLECOIN_IDS = {
+    "agora-dollar",
+    "crvusd",
+    "dai",
+    "ethena-usde",
+    "euro-coin",
+    "first-digital-usd",
+    "gho",
+    "global-dollar",
+    "paypal-usd",
+    "ripple-usd",
+    "tether",
+    "true-usd",
+    "united-stables",
+    "usd-coin",
+    "usd1-wlfi",
+    "usdd",
+    "usds",
+    "usual-usd",
+}
+
+_FALLBACK_TOKENIZED_ASSET_IDS = {
+    "blackrock-usd-institutional-digital-liquidity-fund",
+    "eutbl",
+    "figure-heloc",
+    "hashnote-usyc",
+    "janus-henderson-anemoy-aaa-clo-fund",
+    "ondo-us-dollar-yield",
+    "ousg",
+    "pax-gold",
+    "spiko-us-t-bills-money-market-fund",
+    "superstate-short-duration-us-government-securities-fund-ustb",
+    "tether-gold",
+}
+
+_ASSET_CLASS_RATIONALE = {
+    "stablecoin": "stablecoin, not scored: its turnover measures settlement use",
+    "tokenized_asset": "tokenized asset, not scored: its price follows an off-chain asset",
+}
+
+# GUA-20261202-5: CoinGecko calcula el 7D del detalle de una moneda aparte del de su lista de mercados
+# (PEPE +3,87 % frente a +1,82 % el mismo minuto). El detalle toma estos campos de la fila de mercado que
+# usa la pantalla, para que toda la pestaña mida con la misma base.
+_MARKET_BASIS_FIELDS = (
+    "market_cap_rank",
+    "current_price",
+    "market_cap",
+    "fully_diluted_valuation",
+    "total_volume",
+    "price_change_pct_24h",
+    "price_change_pct_7d",
+    "price_change_pct_30d",
+    "market_cap_change_pct_24h",
+    "high_24h",
+    "low_24h",
+    "turnover_ratio_24h",
+    "fdv_premium_ratio",
+)
+_MARKET_BASIS_NOTE = (
+    "Price, market cap, volume and the 24H/7D/30D changes come from CoinGecko's markets list, the snapshot the "
+    "screen uses; chain, contract, categories and profile come from the coin detail."
+)
+_DETAIL_BASIS_NOTE = (
+    "Price and the 24H/7D/30D changes come from CoinGecko's coin detail because no recent markets-list row was "
+    "loaded for this token; CoinGecko computes them separately from the markets list the screen uses, so they can "
+    "differ from a screen row."
+)
+
 
 class CryptoService:
     def __init__(
@@ -98,7 +169,8 @@ class CryptoService:
             )
         )
 
-        warnings: list[str] = []
+        # Una copia guardada servida tras un fallo de CoinGecko se dice en la cabecera (GUA-20261202-10).
+        warnings: list[str] = _merge_texts(*(row.warnings for row in rows))
         network_map = self._safe_network_map(force_refresh=request.force_refresh, warnings=warnings)
         enriched_rows = [self._attach_network(row, network_map) for row in rows if row.token_id]
         token_index = {row.token_id: row for row in enriched_rows}
@@ -111,9 +183,10 @@ class CryptoService:
             priority_labels=(request.narrative,) if request.narrative else (),
             member_fetch_budget=None,
         )
+        asset_classes = self._load_asset_classes(warnings)
 
         visible_rows = [
-            self._annotate_token(row, request, narratives)
+            self._annotate_token(row, request, narratives, asset_classes)
             for row in enriched_rows
             if self._matches_filters(row, request, narratives)
         ]
@@ -130,9 +203,22 @@ class CryptoService:
         )
 
     def get_token_detail(self, token_id: str, *, force_refresh: bool = False) -> CryptoTokenRecord | None:
-        detail = self.market_adapter.get_token(token_id, force_refresh=force_refresh)
-        if detail is None:
-            return None
+        """Detalle de un token con precio y variaciones de la misma base que la pantalla (GUA-20261202-5).
+
+        Si CoinGecko no devuelve el detalle y no hay copia guardada, basta la fila de mercado de la pantalla,
+        con un aviso; sin ella se propaga `CryptoProviderUnavailableError` (la API responde 503).
+        """
+        market_row = self.market_adapter.cached_market_row(token_id)
+        try:
+            detail = self.market_adapter.get_token(token_id, force_refresh=force_refresh)
+        except CryptoProviderUnavailableError as exc:
+            if market_row is None:
+                raise
+            detail = replace(market_row, warnings=_merge_texts(market_row.warnings, [_detail_unavailable_note(exc)]))
+        else:
+            if detail is None:
+                return None
+            detail = _with_market_basis(detail, market_row)
         network_map = self._safe_network_map(force_refresh=force_refresh, warnings=[])
         attached = self._attach_network(detail, network_map)
         narratives = self._load_narratives(
@@ -150,6 +236,20 @@ class CryptoService:
         force_refresh: bool = False,
     ):
         return self.market_adapter.get_price_history(
+            token_id,
+            days=days,
+            force_refresh=force_refresh,
+        )
+
+    def get_price_history_with_warnings(
+        self,
+        token_id: str,
+        *,
+        days: int = 30,
+        force_refresh: bool = False,
+    ):
+        """Historia y avisos (copia guardada servida porque CoinGecko falló), para la ruta de la API."""
+        return self.market_adapter.get_price_history_result(
             token_id,
             days=days,
             force_refresh=force_refresh,
@@ -404,15 +504,23 @@ class CryptoService:
         if basket is None:
             return None
 
-        members: list[CryptoTokenRecord] = []
-        for constituent in basket.top_tokens:
-            candidate = token_index.get(constituent.token_id)
-            if candidate is not None:
-                members.append(candidate)
-                continue
-            detail = self.get_token_detail(constituent.token_id, force_refresh=force_refresh)
-            if detail is not None:
-                members.append(detail)
+        # Los miembros que no están en la pantalla se piden juntos, en una sola llamada de mercados, y no
+        # con un detalle por miembro: la cuota pública de CoinGecko es de pocas llamadas (GUA-20261202-10).
+        missing = [row.token_id for row in basket.top_tokens if row.token_id not in token_index]
+        extra: dict[str, CryptoTokenRecord] = {}
+        if missing:
+            try:
+                extra = {
+                    row.token_id: row
+                    for row in self.market_adapter.get_market_rows(missing, force_refresh=force_refresh)
+                }
+            except Exception:
+                extra = {}
+        members = [
+            token
+            for token in (token_index.get(row.token_id) or extra.get(row.token_id) for row in basket.top_tokens)
+            if token is not None
+        ]
 
         return (basket, members)
 
@@ -653,7 +761,8 @@ class CryptoService:
             token_index={row.token_id: row for row in rows},
             warnings=warnings,
         )
-        return [self._annotate_token(row, CryptoScreenerRequest(), narratives) for row in rows]
+        asset_classes = self._load_asset_classes(None)
+        return [self._annotate_token(row, CryptoScreenerRequest(), narratives, asset_classes) for row in rows]
 
     def _resolve_position_identifier(
         self,
@@ -688,7 +797,8 @@ class CryptoService:
             token_index={row.token_id: row for row in attached},
             warnings=[],
         )
-        annotated = [self._annotate_token(row, CryptoScreenerRequest(), narratives) for row in attached]
+        asset_classes = self._load_asset_classes(None)
+        annotated = [self._annotate_token(row, CryptoScreenerRequest(), narratives, asset_classes) for row in attached]
         return annotated[0] if annotated else None
 
     def _build_flow_summary(
@@ -744,6 +854,7 @@ class CryptoService:
 
         summary = self._flow_summary_text(
             token=token,
+            liquidity=liquidity,
             dex_volume_share=dex_volume_share,
             slippage_proxy_label=slippage_proxy_label,
             concentration_label=concentration_label,
@@ -782,30 +893,45 @@ class CryptoService:
         self,
         *,
         token: CryptoTokenRecord,
+        liquidity: CryptoDexLiquiditySummary,
         dex_volume_share: float | None,
         slippage_proxy_label: str,
         concentration_label: str,
         flow_signal: str,
         buy_pressure_pct: float | None,
     ) -> str:
-        market_share_text = "DEX share versus headline spot volume is unclear"
+        """Resumen de flujo con solo lo que se midió (GUA-20261202-7).
+
+        Sin flujo se dice una vez y con el motivo, y no se infiere nada más: antes salía "Bitcoin shows
+        unavailable flow; liquidity looks unknown and unknown; ...; buy and sell counts are balanced".
+        """
+        if not liquidity.pools:
+            return f"No DEX flow reading for {token.name}: {_no_pool_reason(token, liquidity)}."
+        if flow_signal == "unavailable":
+            count = len(liquidity.pools)
+            return (
+                f"No DEX flow reading for {token.name}: its {count} matched pool{'s' if count != 1 else ''} "
+                "report no trades in the last 24 hours."
+            )
+        parts = [f"{token.name} shows {flow_signal} DEX flow"]
+        known_liquidity = [label for label in (concentration_label, slippage_proxy_label) if label != "unknown"]
+        if known_liquidity:
+            parts.append(f"liquidity looks {' and '.join(known_liquidity)}")
         if dex_volume_share is not None:
             if dex_volume_share >= 0.55:
-                market_share_text = "DEX turnover is carrying a large share of the token's reported spot activity"
+                parts.append("DEX turnover is carrying a large share of the token's reported spot activity")
             elif dex_volume_share >= 0.2:
-                market_share_text = "DEX turnover is a meaningful but not dominant slice of reported spot activity"
+                parts.append("DEX turnover is a meaningful but not dominant slice of reported spot activity")
             else:
-                market_share_text = "DEX turnover is only a small slice of reported spot activity"
-        pressure_text = "buy and sell counts are balanced"
+                parts.append("DEX turnover is only a small slice of reported spot activity")
         if buy_pressure_pct is not None:
             if buy_pressure_pct >= 58.0:
-                pressure_text = f"buy-side flow is dominant at roughly {buy_pressure_pct:.1f}% of tracked trades"
+                parts.append(f"buy-side flow is dominant at roughly {buy_pressure_pct:.1f}% of tracked trades")
             elif buy_pressure_pct <= 42.0:
-                pressure_text = f"sell-side flow is dominant with buys only {buy_pressure_pct:.1f}% of tracked trades"
-        return (
-            f"{token.name} shows {flow_signal} flow; liquidity looks {concentration_label} and {slippage_proxy_label}; "
-            f"{market_share_text}; {pressure_text}."
-        )
+                parts.append(f"sell-side flow is dominant with buys only {buy_pressure_pct:.1f}% of tracked trades")
+            else:
+                parts.append(f"buys are {buy_pressure_pct:.1f}% of tracked trades, close to balanced")
+        return "; ".join(parts) + "."
 
     def _portfolio_timeline(
         self,
@@ -958,19 +1084,50 @@ class CryptoService:
             return False
         return True
 
+    def _load_asset_classes(self, warnings: list[str] | None) -> dict[str, frozenset[str]]:
+        """Listas guardadas de stablecoins y activos tokenizados de CoinGecko (GUA-20261202-6).
+
+        Solo lee lo ya guardado; la pantalla pide las listas que faltan con su presupuesto de listas de miembros.
+        """
+        try:
+            members = self.market_adapter.get_asset_class_members()
+        except Exception:
+            members = {}
+        missing = [
+            label
+            for asset_class, label in (("stablecoin", "Stablecoins"), ("tokenized_asset", "Tokenized Assets"))
+            if asset_class not in members
+        ]
+        if missing and warnings is not None:
+            lists = "member lists load" if len(missing) > 1 else "member list loads"
+            warnings.append(
+                f"Until CoinGecko's {_join_labels(missing)} {lists}, Gamma recognises stablecoins and tokenized assets "
+                "from its own list of the largest ones, so a smaller one can still appear in the flow rankings."
+            )
+        return members
+
     def _annotate_token(
         self,
         token: CryptoTokenRecord,
         request: CryptoScreenerRequest,
         narratives: list[CryptoNarrativeBasketRecord],
+        asset_classes: dict[str, frozenset[str]] | None = None,
     ) -> CryptoTokenRecord:
-        screen_score = self._screen_score(token)
+        if asset_classes is None:
+            asset_classes = self._load_asset_classes(None)
+        # Una stablecoin o un activo tokenizado no puntúa: su rotación no es flujo de investigación (GUA-20261202-6).
+        asset_class = _asset_class(token, asset_classes)
+        screen_score = None if asset_class else self._screen_score(token)
         narrative_labels = self._narrative_labels_for_token(token, narratives)
         layer_bucket = self._infer_layer_bucket(token, narrative_labels)
-        rationale_parts = [
-            f"turnover {(token.turnover_ratio_24h or 0.0):.2f}x",
-            f"24H volume ${_compact_number(token.total_volume)}",
-        ]
+        # Solo lo que se conoce: un dato ausente no se escribe como 0,00x ni como "$N/A" (GUA-20261202-7).
+        rationale_parts: list[str] = []
+        if asset_class:
+            rationale_parts.append(_ASSET_CLASS_RATIONALE[asset_class])
+        if token.turnover_ratio_24h is not None:
+            rationale_parts.append(f"turnover {token.turnover_ratio_24h:.2f}x")
+        if token.total_volume is not None:
+            rationale_parts.append(f"24H volume ${_compact_number(token.total_volume)}")
         if token.price_change_pct_7d is not None:
             rationale_parts.append(f"7D {token.price_change_pct_7d:+.1f}%")
         if token.fdv_premium_ratio is not None:
@@ -980,14 +1137,17 @@ class CryptoService:
 
         note = _join_notes(
             token.transformation_note,
-            "Gamma screen score combines size, liquidity, turnover, momentum, and FDV premium heuristics.",
+            "Gamma screen score combines size, liquidity, turnover, momentum, and FDV premium heuristics. Stablecoins and "
+            "tokenized assets are not scored and stay out of the flow rankings: their turnover measures settlement or "
+            "off-chain trading, not crypto research flow.",
         )
         return replace(
             token,
             narrative_labels=narrative_labels,
             layer_bucket=layer_bucket,
+            asset_class=asset_class,
             screen_score=screen_score,
-            screen_rationale=" | ".join(rationale_parts),
+            screen_rationale=" | ".join(rationale_parts) or None,
             transformation_note=note,
         )
 
@@ -1113,20 +1273,24 @@ class CryptoService:
         price_gap_7d: float | None,
         turnover_gap: float | None,
     ) -> str:
-        size_text = "similar in size"
+        # Un dato ausente se dice como ausente, no como "similar" (GUA-20261202-7).
+        size_text = f"relative size versus {target.name} is unavailable"
         if market_cap_ratio is not None:
+            size_text = "similar in size"
             if market_cap_ratio >= 1.5:
                 size_text = f"{subject.name} is about {market_cap_ratio:.1f}x the size of {target.name}"
             elif market_cap_ratio <= (1 / 1.5):
                 size_text = f"{subject.name} is materially smaller than {target.name}"
-        momentum_text = "7D performance is broadly in line"
+        momentum_text = "7D comparison is unavailable"
         if price_gap_7d is not None:
+            momentum_text = "7D performance is broadly in line"
             if price_gap_7d >= 5.0:
                 momentum_text = f"{subject.name} leads by {price_gap_7d:.1f} pts over 7D"
             elif price_gap_7d <= -5.0:
                 momentum_text = f"{subject.name} trails by {abs(price_gap_7d):.1f} pts over 7D"
-        turnover_text = "turnover is similar"
+        turnover_text = "turnover comparison is unavailable"
         if turnover_gap is not None:
+            turnover_text = "turnover is similar"
             if turnover_gap >= 0.05:
                 turnover_text = f"{subject.name} is turning over more aggressively on 24H volume"
             elif turnover_gap <= -0.05:
@@ -1141,20 +1305,23 @@ class CryptoService:
         price_gap_30d: float | None,
         turnover_gap: float | None,
     ) -> str:
-        size_text = f"{subject.name} is smaller than the {basket.label} basket proxy"
+        size_text = f"relative size versus the {basket.label} basket proxy is unavailable"
         if market_cap_ratio is not None:
+            size_text = f"{subject.name} is smaller than the {basket.label} basket proxy"
             if market_cap_ratio >= 1.0:
                 size_text = f"{subject.name} is comparable to or larger than the {basket.label} basket proxy"
             elif market_cap_ratio >= 0.5:
                 size_text = f"{subject.name} is a meaningful component versus the {basket.label} basket proxy"
-        momentum_text = "30D performance is near the basket"
+        momentum_text = "30D comparison with the basket is unavailable"
         if price_gap_30d is not None:
+            momentum_text = "30D performance is near the basket"
             if price_gap_30d >= 8.0:
                 momentum_text = f"{subject.name} is outperforming the basket by {price_gap_30d:.1f} pts over 30D"
             elif price_gap_30d <= -8.0:
                 momentum_text = f"{subject.name} is lagging the basket by {abs(price_gap_30d):.1f} pts over 30D"
-        turnover_text = "24H turnover is in line with the basket"
+        turnover_text = "turnover comparison with the basket is unavailable"
         if turnover_gap is not None:
+            turnover_text = "24H turnover is in line with the basket"
             if turnover_gap >= 0.05:
                 turnover_text = f"{subject.name} is trading with hotter turnover than the basket"
             elif turnover_gap <= -0.05:
@@ -1224,6 +1391,27 @@ def _word_text(value: str) -> str:
 def _contains_phrase(text: str, phrase: str) -> bool:
     """True si `phrase` aparece como palabras completas en `text` (ambos en forma de `_word_text`)."""
     return bool(phrase) and f" {phrase} " in f" {text} "
+
+
+def _asset_class(token: CryptoTokenRecord, members: dict[str, frozenset[str]]) -> str | None:
+    """"stablecoin", "tokenized_asset" o None (GUA-20261202-6).
+
+    Por orden: las listas de miembros de CoinGecko, las categorías del propio token ("Stablecoins", "USD
+    Stablecoin"…, pero no "Stablecoin Issuer", que reúne tokens de gobierno como AAVE) y la lista de respaldo.
+    """
+    for asset_class in ("stablecoin", "tokenized_asset"):
+        if token.token_id in members.get(asset_class, frozenset()):
+            return asset_class
+    categories = [_word_text(category) for category in token.categories]
+    if any(category == "stablecoins" or category.endswith(" stablecoin") for category in categories):
+        return "stablecoin"
+    if "tokenized assets" in categories:
+        return "tokenized_asset"
+    if token.token_id in _FALLBACK_STABLECOIN_IDS:
+        return "stablecoin"
+    if token.token_id in _FALLBACK_TOKENIZED_ASSET_IDS:
+        return "tokenized_asset"
+    return None
 
 
 def _join_labels(labels: list[str]) -> str:
@@ -1302,6 +1490,56 @@ def _compact_number(value: float | None) -> str:
     if absolute >= 1_000:
         return f"{value / 1_000:.1f}K"
     return f"{value:.0f}"
+
+
+def _merge_texts(*groups: Iterable[str]) -> list[str]:
+    """Une listas de avisos sin repetir ninguno, en el orden en que llegan."""
+    merged: list[str] = []
+    for group in groups:
+        for text in group:
+            if text and text not in merged:
+                merged.append(text)
+    return merged
+
+
+def _with_market_basis(detail: CryptoTokenRecord, market_row: CryptoTokenRecord | None) -> CryptoTokenRecord:
+    """Detalle con precio, tamaño y variaciones de la fila de mercado de la pantalla, si la hay (GUA-20261202-5)."""
+    if market_row is None:
+        return replace(detail, transformation_note=_join_notes(_DETAIL_BASIS_NOTE, detail.transformation_note))
+    values = {name: getattr(market_row, name) for name in _MARKET_BASIS_FIELDS}
+    return replace(
+        detail,
+        **values,
+        retrieved_at=market_row.retrieved_at or detail.retrieved_at,
+        origin="coingecko.coins.markets+coins.detail",
+        warnings=_merge_texts(detail.warnings, market_row.warnings),
+        transformation_note=_join_notes(_MARKET_BASIS_NOTE, detail.transformation_note),
+    )
+
+
+def _detail_unavailable_note(exc: CryptoProviderUnavailableError) -> str:
+    """Aviso cuando el detalle falta y Deep Dive se queda con la fila de mercado de la pantalla."""
+    reason = (
+        "CoinGecko is rate-limiting requests (HTTP 429)"
+        if exc.rate_limited
+        else "CoinGecko did not return the coin detail"
+    )
+    return (
+        f"{reason} and this token's detail is not stored yet: price and changes come from the screen's market row; "
+        "chain, contract, categories and profile are unavailable until the detail loads."
+    )
+
+
+def _no_pool_reason(token: CryptoTokenRecord, liquidity: CryptoDexLiquiditySummary) -> str:
+    """Por qué no hay pools DEX para un token, con lo que dijo la búsqueda."""
+    symbol = token.symbol.upper()
+    if liquidity.lookup_strategy == "failed" or any("failed" in warning.lower() for warning in liquidity.warnings):
+        return "the DEX pool lookup failed"
+    if not token.contract_address:
+        return f"it has no token contract for a DEX lookup, and the pool search found no {symbol} pair"
+    if any("does not currently map" in warning for warning in liquidity.warnings):
+        return f"GeckoTerminal does not index its chain, and the pool search found no {symbol} pair"
+    return f"GeckoTerminal lists no pool for its contract, and the pool search found no {symbol} pair"
 
 
 def _join_notes(*parts: str | None) -> str | None:

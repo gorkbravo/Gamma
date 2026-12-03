@@ -61,6 +61,9 @@ class CryptoTokenRecord:
     categories: list[str] = field(default_factory=list)
     narrative_labels: list[str] = field(default_factory=list)
     layer_bucket: str | None = None
+    # "stablecoin" o "tokenized_asset": su rotación no mide flujo cripto, así que no puntúa ni entra en
+    # los rankings de flujo (GUA-20261202-6). None para el resto.
+    asset_class: str | None = None
     turnover_ratio_24h: float | None = None
     fdv_premium_ratio: float | None = None
     screen_score: float | None = None
@@ -69,6 +72,8 @@ class CryptoTokenRecord:
     retrieved_at: datetime | None = None
     origin: str = ""
     transformation_note: str | None = None
+    # Avisos visibles: una copia guardada servida porque el proveedor falló (GUA-20261202-10).
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -102,6 +107,18 @@ class CryptoDexPoolRecord:
     buyers_24h: int
     sellers_24h: int
     pool_created_at: datetime | None = None
+    # Los dos lados del par y el precio del cotizado, tal como los da GeckoTerminal.
+    base_address: str | None = None
+    quote_address: str | None = None
+    quote_price_usd: float | None = None
+    # Precio del token elegido en este pool, del lado del par en el que está (GUA-20261202-8):
+    # `venue_side` "base" o "quote", `venue_price_basis` "contract" o "symbol" y la desviación en % frente
+    # al precio agregado de CoinGecko. Los nombres evitan "token": la vista previa de datasets de Script
+    # trata esas claves como sensibles.
+    venue_side: str | None = None
+    venue_price_usd: float | None = None
+    venue_price_basis: str | None = None
+    venue_price_deviation_pct: float | None = None
     source_provider: str = ""
     retrieved_at: datetime | None = None
     origin: str = ""

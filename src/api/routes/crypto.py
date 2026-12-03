@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from typing import Iterator
+
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from src.api.schemas.crypto import (
@@ -14,9 +17,26 @@ from src.api.schemas.crypto import (
     CryptoWorkspaceRequestModel,
     CryptoWorkspaceResponseModel,
 )
+from src.services.crypto_adapters import CryptoProviderUnavailableError
 
 
 router = APIRouter(tags=["crypto"])
+
+
+@contextmanager
+def _provider_errors() -> Iterator[None]:
+    """Un proveedor sin respuesta y sin copia guardada es un 503 legible, no un 500 (GUA-20261202-10).
+
+    El 500 salía sin cabeceras CORS y el navegador lo mostraba como un error de CORS.
+    """
+    try:
+        yield
+    except CryptoProviderUnavailableError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc),
+            headers={"Retry-After": "60"} if exc.rate_limited else None,
+        ) from exc
 
 
 @router.post("/crypto/workspace", response_model=CryptoWorkspaceResponseModel)
@@ -25,7 +45,8 @@ def crypto_workspace(
     request: Request,
 ) -> CryptoWorkspaceResponseModel:
     runtime = request.app.state.runtime
-    result = runtime.crypto_service.get_workspace(payload.to_domain())
+    with _provider_errors():
+        result = runtime.crypto_service.get_workspace(payload.to_domain())
     return CryptoWorkspaceResponseModel.from_domain(result)
 
 
@@ -36,7 +57,8 @@ def crypto_token_detail(
     force_refresh: bool = Query(default=False),
 ) -> CryptoTokenModel:
     runtime = request.app.state.runtime
-    token = runtime.crypto_service.get_token_detail(token_id, force_refresh=force_refresh)
+    with _provider_errors():
+        token = runtime.crypto_service.get_token_detail(token_id, force_refresh=force_refresh)
     if token is None:
         raise HTTPException(status_code=404, detail=f"Crypto token not found: {token_id}")
     return CryptoTokenModel.from_domain(token)
@@ -50,10 +72,16 @@ def crypto_token_history(
     force_refresh: bool = Query(default=False),
 ) -> CryptoPriceHistoryResponseModel:
     runtime = request.app.state.runtime
-    points = runtime.crypto_service.get_price_history(token_id, days=days, force_refresh=force_refresh)
+    with _provider_errors():
+        points, warnings = runtime.crypto_service.get_price_history_with_warnings(
+            token_id,
+            days=days,
+            force_refresh=force_refresh,
+        )
     return CryptoPriceHistoryResponseModel(
         token_id=token_id,
         points=[CryptoPricePointModel.from_domain(point) for point in points],
+        warnings=list(warnings),
     )
 
 
@@ -64,7 +92,8 @@ def crypto_token_liquidity(
     force_refresh: bool = Query(default=False),
 ) -> CryptoDexLiquiditySummaryModel:
     runtime = request.app.state.runtime
-    summary = runtime.crypto_service.get_dex_liquidity(token_id, force_refresh=force_refresh)
+    with _provider_errors():
+        summary = runtime.crypto_service.get_dex_liquidity(token_id, force_refresh=force_refresh)
     if summary is None:
         raise HTTPException(status_code=404, detail=f"Crypto token not found: {token_id}")
     return CryptoDexLiquiditySummaryModel.from_domain(summary)
@@ -77,7 +106,8 @@ def crypto_token_flow(
     force_refresh: bool = Query(default=False),
 ) -> CryptoFlowSummaryModel:
     runtime = request.app.state.runtime
-    flow = runtime.crypto_service.get_flow_summary(token_id, force_refresh=force_refresh)
+    with _provider_errors():
+        flow = runtime.crypto_service.get_flow_summary(token_id, force_refresh=force_refresh)
     if flow is None:
         raise HTTPException(status_code=404, detail=f"Crypto flow summary not available for: {token_id}")
     return CryptoFlowSummaryModel.from_domain(flow)
@@ -92,12 +122,13 @@ def crypto_token_comparison(
     force_refresh: bool = Query(default=False),
 ) -> CryptoComparisonModel:
     runtime = request.app.state.runtime
-    comparison = runtime.crypto_service.get_comparison(
-        token_id,
-        target_token_id=target_token_id,
-        basket_id=basket_id,
-        force_refresh=force_refresh,
-    )
+    with _provider_errors():
+        comparison = runtime.crypto_service.get_comparison(
+            token_id,
+            target_token_id=target_token_id,
+            basket_id=basket_id,
+            force_refresh=force_refresh,
+        )
     if comparison is None:
         raise HTTPException(status_code=404, detail=f"Crypto comparison not available for: {token_id}")
     return CryptoComparisonModel.from_domain(comparison)
@@ -109,7 +140,8 @@ def crypto_synthetic_portfolio(
     request: Request,
 ) -> CryptoSyntheticPortfolioResponseModel:
     runtime = request.app.state.runtime
-    result = runtime.crypto_service.analyze_synthetic_portfolio(payload.to_domain())
+    with _provider_errors():
+        result = runtime.crypto_service.analyze_synthetic_portfolio(payload.to_domain())
     if result is None:
         raise HTTPException(status_code=404, detail="Crypto synthetic portfolio could not be built from the submitted identifiers.")
     return CryptoSyntheticPortfolioResponseModel.from_domain(result)

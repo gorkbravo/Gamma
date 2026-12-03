@@ -1,4 +1,4 @@
-import type { CryptoNarrativeBasket, CryptoToken } from "../api/types";
+import type { CryptoDexPool, CryptoNarrativeBasket, CryptoToken } from "../api/types";
 import type { CryptoSortBy } from "../stores/app";
 
 export type CryptoMode = "overview" | "deep_dive" | "flows_liquidity";
@@ -56,6 +56,113 @@ export interface PreviewRow {
 export interface SyntheticDraftRow {
   symbol: string;
   weight: number;
+}
+
+const usdFormatters = new Map<string, Intl.NumberFormat>();
+
+function usdFormatter(options: Intl.NumberFormatOptions) {
+  const key = JSON.stringify(options);
+  let formatter = usdFormatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", ...options });
+    usdFormatters.set(key, formatter);
+  }
+  return formatter;
+}
+
+/**
+ * Precio de un token en USD (GUA-20261202-4).
+ *
+ * Con dos o cuatro decimales fijos, PEPE (3,44e-6) se leía "$0.00". Por debajo de un céntimo se usan
+ * cuatro cifras significativas ("$0.00000344"), sin añadir precisión que la fuente no da; de un céntimo a
+ * 5 USD, hasta cuatro decimales; por encima, dos.
+ */
+export function formatCryptoPrice(value: number | null | undefined) {
+  if (value == null || !Number.isFinite(value)) return "N/A";
+  const absolute = Math.abs(value);
+  if (absolute === 0) return usdFormatter({ minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+  if (absolute < 0.01) return usdFormatter({ maximumSignificantDigits: 4 }).format(value);
+  if (absolute < 5) return usdFormatter({ minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(value);
+  return usdFormatter({ minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(value);
+}
+
+/**
+ * Categorías de CoinGecko que no repiten una narrativa ya mostrada (GUA-20261202-9: "Meme" salía dos veces).
+ */
+export function cryptoCategoryChips(categories: string[] | null | undefined, narrativeLabels: string[] | null | undefined) {
+  const shown = new Set((narrativeLabels ?? []).map((label) => label.trim().toLowerCase()));
+  const chips: string[] = [];
+  for (const category of categories ?? []) {
+    const key = category.trim().toLowerCase();
+    if (!key || shown.has(key)) continue;
+    shown.add(key);
+    chips.push(category);
+  }
+  return chips;
+}
+
+/** "Stablecoin", "Tokenized asset" o null: la clase de activo que no mide flujo cripto (GUA-20261202-6). */
+export function cryptoAssetClassLabel(token: Pick<CryptoToken, "asset_class"> | null | undefined) {
+  if (token?.asset_class === "stablecoin") return "Stablecoin";
+  if (token?.asset_class === "tokenized_asset") return "Tokenized asset";
+  return null;
+}
+
+/**
+ * Ranking de flujo sin stablecoins ni activos tokenizados (GUA-20261202-6): la rotación de USDT mide
+ * liquidación, no flujo de investigación, y encabezaba las tablas.
+ */
+export function flowLeaders(tokens: CryptoToken[] | null | undefined, limit: number) {
+  return (tokens ?? [])
+    .filter((token) => !token.asset_class)
+    .sort((left, right) => flowLeaderboardScore(right) - flowLeaderboardScore(left))
+    .slice(0, limit);
+}
+
+/** Lo que el ranking de flujo deja fuera, para la cabecera de su tabla; null si no deja nada. */
+export function flowExclusionNote(tokens: CryptoToken[] | null | undefined) {
+  const stablecoins = (tokens ?? []).filter((token) => token.asset_class === "stablecoin").length;
+  const tokenized = (tokens ?? []).filter((token) => token.asset_class === "tokenized_asset").length;
+  const parts: string[] = [];
+  if (stablecoins) parts.push(`${stablecoins} stablecoin${stablecoins === 1 ? "" : "s"}`);
+  if (tokenized) parts.push(`${tokenized} tokenized asset${tokenized === 1 ? "" : "s"}`);
+  return parts.length ? `excludes ${parts.join(" and ")}` : null;
+}
+
+// Desviación frente al agregado a partir de la cual el precio de un pool se marca: en un token líquido,
+// un 2 % ya es una dislocación que merece mirarse (o un pool de otro token con el mismo símbolo).
+const VENUE_DEVIATION_WARNING_PCT = 2;
+
+/**
+ * Precio del token elegido en un pool y su desviación del precio agregado de CoinGecko (GUA-20261202-8).
+ * Un precio emparejado solo por símbolo lo dice: puede ser otro token con el mismo símbolo.
+ */
+export function poolVenuePrice(
+  pool: Pick<CryptoDexPool, "venue_price_usd" | "venue_price_deviation_pct" | "venue_price_basis">
+) {
+  if (pool.venue_price_usd == null) {
+    return { price: "N/A", meta: "pair side unclear", tone: "" };
+  }
+  const parts: string[] = [];
+  const deviation = pool.venue_price_deviation_pct;
+  if (deviation != null && Number.isFinite(deviation)) {
+    const digits = Math.abs(deviation) >= 10 ? 1 : 2;
+    parts.push(`${deviation >= 0 ? "+" : ""}${deviation.toFixed(digits)}% vs agg.`);
+  }
+  if (pool.venue_price_basis === "symbol") parts.push("symbol match");
+  const tone = deviation != null && Math.abs(deviation) >= VENUE_DEVIATION_WARNING_PCT ? "warning" : "";
+  return { price: formatCryptoPrice(pool.venue_price_usd), meta: parts.join(" | ") || null, tone };
+}
+
+/** Avisos de la pantalla, del detalle y de la historia, sin repetir (GUA-20261202-10). */
+export function cryptoNotices(...groups: Array<string[] | null | undefined>) {
+  const notices: string[] = [];
+  for (const group of groups) {
+    for (const text of group ?? []) {
+      if (text && !notices.includes(text)) notices.push(text);
+    }
+  }
+  return notices;
 }
 
 export function weightedAverageCryptoTokens(

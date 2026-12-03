@@ -127,6 +127,7 @@ class CryptoTokenModel(BaseModel):
     categories: list[str] = Field(default_factory=list)
     narrative_labels: list[str] = Field(default_factory=list)
     layer_bucket: str | None = None
+    asset_class: str | None = None
     turnover_ratio_24h: float | None = None
     fdv_premium_ratio: float | None = None
     screen_score: float | None = None
@@ -135,6 +136,7 @@ class CryptoTokenModel(BaseModel):
     retrieved_at: datetime | None = None
     origin: str
     transformation_note: str | None = None
+    warnings: list[str] = Field(default_factory=list)
 
     @classmethod
     def from_domain(cls, row: CryptoTokenRecord) -> "CryptoTokenModel":
@@ -174,6 +176,13 @@ class CryptoDexPoolModel(BaseModel):
     buyers_24h: int
     sellers_24h: int
     pool_created_at: datetime | None = None
+    base_address: str | None = None
+    quote_address: str | None = None
+    quote_price_usd: float | None = None
+    venue_side: str | None = None
+    venue_price_usd: float | None = None
+    venue_price_basis: str | None = None
+    venue_price_deviation_pct: float | None = None
     source_provider: str
     retrieved_at: datetime | None = None
     origin: str
@@ -291,6 +300,7 @@ class CryptoWorkspaceResponseModel(BaseModel):
 class CryptoPriceHistoryResponseModel(BaseModel):
     token_id: str
     points: list[CryptoPricePointModel] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
 
 
 class CryptoSyntheticPositionRequestModel(BaseModel):
