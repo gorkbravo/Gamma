@@ -1081,7 +1081,96 @@ def test_pool_price_without_a_contract_uses_the_symbol_and_skips_ambiguous_pairs
     assert by_name["DOGE / SOL"].venue_price_usd == pytest.approx(0.0571)
     assert (by_name["WIF / DOGE"].venue_side, by_name["WIF / DOGE"].venue_price_basis) == ("quote", "symbol")
     assert by_name["WIF / DOGE"].venue_price_usd == pytest.approx(0.0563)
-    # El símbolo está en los dos lados: no se sabe cuál es DOGE, así que no hay precio.
-    ambiguous = by_name["DOGE / DOGE"]
+    # El símbolo está en los dos lados: no se sabe cuál es DOGE, así que no hay precio y no cuenta.
+    assert "DOGE / DOGE" not in by_name
+    (ambiguous,) = summary.excluded_pools
+    assert ambiguous.pair_name == "DOGE / DOGE"
     assert (ambiguous.venue_side, ambiguous.venue_price_usd, ambiguous.venue_price_deviation_pct) == (None, None, None)
     assert ambiguous.price_change_pct_24h is None
+    assert ambiguous.excluded_reason == "both sides read DOGE"
+    # Sin exclusiones por precio, el aviso no explica la tolerancia de precio.
+    (warning,) = [item for item in summary.warnings if "search-matched" in item]
+    assert warning == "Gamma left 1 search-matched pool out of the DEX totals (1: both sides read DOGE)."
+
+
+# --- Pools de la búsqueda que no son el token (GUA-20261203-1) ---------------------------------------
+
+
+def _bitcoin() -> CryptoTokenRecord:
+    token = _plain_token("bitcoin", "btc", rank=1, market_cap=1_100_000_000_000)
+    return replace(token, current_price=54_578.0, contract_address=None)
+
+
+def test_search_matched_pools_of_other_tokens_stay_out_of_the_totals(tmp_path):
+    fetcher = _PoolFetcher(
+        [
+            # Otro token llamado BTC en Solana: 822 M USD de reserva y un precio un 48,8 % por encima.
+            _pool_item("BTC / USDC", "So1btc00000001", "EPjusdc0000001", 81_194.61, 1.0, 822_515_318, -48.6),
+            _pool_item("BTC / RUNE", "BTC.BTC0000001", "THOR.RUNE00001", 54_331.53, 0.54, 22_509_720, -7.4),
+            # "cirBTC /" contiene "BTC /", pero ninguno de los dos lados es BTC.
+            _pool_item("cirBTC / WBTC 0.01%", "0x72dfb2e44f59", "0x2260fac5e554", 55_109.41, 55_122.79, 16_076_079, 0.1),
+            _pool_item("BTC / USDT", "TN3W4H6rK2ce4v", "TR7NHqjeKQxGTC", 53_241.14, 1.0, 1_955_245, -2.0),
+        ]
+    )
+    adapter = GeckoTerminalAdapter(CacheService(base_dir=tmp_path / "cache"), fetch_json=fetcher)
+
+    summary = adapter.get_liquidity_summary(_bitcoin())
+
+    assert summary.lookup_strategy == "search_fallback"
+    assert [pool.pair_name for pool in summary.pools] == ["BTC / RUNE", "BTC / USDT"]
+    assert summary.total_reserve_usd == pytest.approx(22_509_720 + 1_955_245)
+    assert summary.total_buys_24h == 20
+    assert summary.excluded_pool_count == 2
+    reasons = {pool.pair_name: pool.excluded_reason for pool in summary.excluded_pools}
+    assert reasons == {
+        "BTC / USDC": "price more than 10% from the aggregate",
+        "cirBTC / WBTC 0.01%": "neither side is BTC",
+    }
+    assert any(
+        "left 2 search-matched pools out of the DEX totals" in warning and "another token named BTC" in warning
+        for warning in summary.warnings
+    )
+    # El aviso no debe parecer un fallo de la búsqueda (el resumen de flujo busca "failed").
+    assert not any("failed" in warning.lower() for warning in summary.warnings)
+
+
+def test_contract_matched_pools_always_count(tmp_path):
+    fetcher = _PoolFetcher(
+        [
+            _pool_item("PEPE / WETH 0.3%", _PEPE, _WETH, 0.00000338, 1611.54, 22_000_000, 1.5),
+            # Un pool del propio contrato con una dislocación grande cuenta: es justo lo que hay que ver (-8).
+            _pool_item("PEPE / WETH 1%", _PEPE, _WETH, 0.0000045, 1611.54, 30_000, 2.0),
+        ]
+    )
+    adapter = GeckoTerminalAdapter(CacheService(base_dir=tmp_path / "cache"), fetch_json=fetcher)
+
+    summary = adapter.get_liquidity_summary(_pepe())
+
+    assert summary.lookup_strategy == "contract_lookup"
+    assert len(summary.pools) == 2
+    assert summary.pools[1].venue_price_deviation_pct == pytest.approx(32.35, abs=0.01)
+    assert (summary.excluded_pools, summary.excluded_pool_count) == ([], 0)
+
+
+class _OnlyExcludedPoolsDexAdapter(_FakeDexAdapter):
+    def get_liquidity_summary(self, token: CryptoTokenRecord, *, force_refresh: bool = False):
+        del force_refresh
+        return CryptoDexLiquiditySummary(
+            token_id=token.token_id,
+            lookup_strategy="search_fallback",
+            excluded_pool_count=3,
+            warnings=["Gamma left 3 search-matched pools out of the DEX totals (3: price more than 10% from the aggregate)."],
+            source_provider="geckoterminal",
+            origin="geckoterminal.liquidity_summary",
+        )
+
+
+def test_flow_summary_says_when_the_search_found_only_other_tokens():
+    service = CryptoService(market_adapter=_FakeMarketAdapter(), dex_adapter=_OnlyExcludedPoolsDexAdapter())
+
+    flow = service.get_flow_summary("bitcoin")
+
+    assert flow.summary == (
+        "No DEX flow reading for Bitcoin: the pool search found no pool that is verifiably BTC "
+        "(3 left out of the totals; see the warning)."
+    )

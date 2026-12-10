@@ -1,4 +1,4 @@
-import type { CryptoDexPool, CryptoNarrativeBasket, CryptoToken } from "../api/types";
+import type { CryptoDexLiquiditySummary, CryptoDexPool, CryptoNarrativeBasket, CryptoToken } from "../api/types";
 import type { CryptoSortBy } from "../stores/app";
 
 export type CryptoMode = "overview" | "deep_dive" | "flows_liquidity";
@@ -152,6 +152,31 @@ export function poolVenuePrice(
   if (pool.venue_price_basis === "symbol") parts.push("symbol match");
   const tone = deviation != null && Math.abs(deviation) >= VENUE_DEVIATION_WARNING_PCT ? "warning" : "";
   return { price: formatCryptoPrice(pool.venue_price_usd), meta: parts.join(" | ") || null, tone };
+}
+
+/**
+ * Filas del Pool Tape: los pools que cuentan y, detrás, los que la búsqueda emparejó por símbolo pero no
+ * cuentan en los totales (GUA-20261203-1), para que se vea qué se dejó fuera.
+ */
+export function poolTapeRows(
+  liquidity: Pick<CryptoDexLiquiditySummary, "pools" | "excluded_pools"> | null | undefined,
+  limit = 8
+) {
+  return [...(liquidity?.pools ?? []).slice(0, limit), ...(liquidity?.excluded_pools ?? [])];
+}
+
+/** Segunda línea de la columna Pool: la red y, si no cuenta, el motivo. */
+export function poolTapeContext(pool: Pick<CryptoDexPool, "network" | "excluded_reason">) {
+  return pool.excluded_reason ? `${pool.network} | not counted: ${pool.excluded_reason}` : pool.network;
+}
+
+/** Cabecera del Pool Tape: el DEX dominante y cuántos pools quedaron fuera de los totales. */
+export function poolTapeMeta(
+  liquidity: Pick<CryptoDexLiquiditySummary, "dominant_dex" | "excluded_pool_count"> | null | undefined
+) {
+  const dominant = liquidity?.dominant_dex ?? "N/A";
+  const excluded = liquidity?.excluded_pool_count ?? 0;
+  return excluded ? `${dominant} | ${excluded} not counted` : dominant;
 }
 
 /** Avisos de la pantalla, del detalle y de la historia, sin repetir (GUA-20261202-10). */

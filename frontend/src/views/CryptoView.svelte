@@ -32,6 +32,9 @@
     formatCryptoPrice,
     medianNumbers,
     narrativePresetText,
+    poolTapeContext,
+    poolTapeMeta,
+    poolTapeRows,
     poolVenuePrice,
     sumNullableNumbers,
     type BasketPreset,
@@ -270,6 +273,8 @@
   $: sortMetricLabel = cryptoSortMetricLabel(sortBy);
   $: layerTreemap = buildLayerTreemap(screenTokens, sortBy);
   $: flowLeaderboard = flowLeaders(screenTokens, 10);
+  // Los pools que cuentan y, detrás, los que no son el token de forma comprobable (GUA-20261203-1).
+  $: poolRows = poolTapeRows(liquidity);
   $: narrativeLeaderboard = [...(workspace?.narratives ?? [])].sort((left, right) => (right.volume_24h ?? 0) - (left.volume_24h ?? 0)).slice(0, 6);
   $: focusRows = [
     { label: "Weighted Move", value: pct(weightedMove), body: `${advancers} advancing, ${decliners} declining`, tone: toneClass(weightedMove) },
@@ -844,7 +849,7 @@
           <article class="panel is-flush table-panel">
             <div class="table-header">
               <span>Pool Tape</span>
-              <small>{liquidity?.dominant_dex ?? "N/A"}</small>
+              <small>{poolTapeMeta(liquidity)}</small>
             </div>
 
             <div class="table-wrap">
@@ -853,11 +858,11 @@
                   <tr><th>Pool</th><th>DEX</th><th>Price</th><th>Reserve</th><th>Vol 24H</th><th>Buys / Sells</th></tr>
                 </thead>
                 <tbody>
-                  {#if liquidity?.pools?.length}
-                    {#each liquidity.pools.slice(0, 8) as pool}
+                  {#if poolRows.length}
+                    {#each poolRows as pool}
                       {@const venue = poolVenuePrice(pool)}
-                      <tr>
-                        <td><div class="market-title"><strong>{pool.pair_name}</strong><small>{pool.network}</small></div></td>
+                      <tr class:excluded-pool={pool.excluded_reason != null}>
+                        <td><div class="market-title"><strong>{pool.pair_name}</strong><small>{poolTapeContext(pool)}</small></div></td>
                         <td>{pool.dex}</td>
                         <!-- Precio del token elegido en este pool y su desviación del agregado (GUA-20261202-8). -->
                         <td><div class="market-title"><strong class:absent={venue.price === "N/A"}>{venue.price}</strong>{#if venue.meta}<small class={venue.tone}>{venue.meta}</small>{/if}</div></td>
@@ -1396,6 +1401,12 @@
   .stat small.negative,
   .hero-stat small.negative {
     color: var(--negative);
+  }
+
+  /* Un pool que no cuenta en los totales se lee en el tono secundario (GUA-20261203-1). */
+  tr.excluded-pool td,
+  tr.excluded-pool td strong {
+    color: var(--text-2);
   }
 
   .headline-kpi-meta.warning,

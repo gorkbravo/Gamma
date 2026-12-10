@@ -119,6 +119,8 @@ class CryptoDexPoolRecord:
     venue_price_usd: float | None = None
     venue_price_basis: str | None = None
     venue_price_deviation_pct: float | None = None
+    # Por qué este pool de la búsqueda no cuenta en los totales (GUA-20261203-1); None si cuenta.
+    excluded_reason: str | None = None
     source_provider: str = ""
     retrieved_at: datetime | None = None
     origin: str = ""
@@ -138,6 +140,10 @@ class CryptoDexLiquiditySummary:
     total_sellers_24h: int = 0
     dominant_dex: str | None = None
     pools: list[CryptoDexPoolRecord] = field(default_factory=list)
+    # Pools que la búsqueda emparejó pero que no son el token de forma comprobable: no entran en los
+    # totales y se enseñan con su motivo (GUA-20261203-1). La cuenta incluye los que no se devuelven.
+    excluded_pools: list[CryptoDexPoolRecord] = field(default_factory=list)
+    excluded_pool_count: int = 0
     warnings: list[str] = field(default_factory=list)
     source_provider: str = ""
     retrieved_at: datetime | None = None

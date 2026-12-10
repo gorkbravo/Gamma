@@ -183,6 +183,7 @@ class CryptoDexPoolModel(BaseModel):
     venue_price_usd: float | None = None
     venue_price_basis: str | None = None
     venue_price_deviation_pct: float | None = None
+    excluded_reason: str | None = None
     source_provider: str
     retrieved_at: datetime | None = None
     origin: str
@@ -205,6 +206,8 @@ class CryptoDexLiquiditySummaryModel(BaseModel):
     total_sellers_24h: int = 0
     dominant_dex: str | None = None
     pools: list[CryptoDexPoolModel] = Field(default_factory=list)
+    excluded_pools: list[CryptoDexPoolModel] = Field(default_factory=list)
+    excluded_pool_count: int = 0
     warnings: list[str] = Field(default_factory=list)
     source_provider: str
     retrieved_at: datetime | None = None
@@ -217,6 +220,7 @@ class CryptoDexLiquiditySummaryModel(BaseModel):
             **{
                 **row.__dict__,
                 "pools": [CryptoDexPoolModel.from_domain(item) for item in row.pools],
+                "excluded_pools": [CryptoDexPoolModel.from_domain(item) for item in row.excluded_pools],
             }
         )
 

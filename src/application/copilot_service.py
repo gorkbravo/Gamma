@@ -13725,6 +13725,8 @@ class CopilotService:
             "total_sellers_24h": liquidity.total_sellers_24h,
             "dominant_dex": liquidity.dominant_dex,
             "warnings": list(liquidity.warnings),
+            # Pools de la búsqueda que no son el token y no cuentan en los totales (GUA-20261203-1).
+            "excluded_pool_count": liquidity.excluded_pool_count,
             "pools": [
                 {
                     "network": row.network,

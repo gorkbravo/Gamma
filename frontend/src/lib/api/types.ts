@@ -2018,6 +2018,8 @@ export interface CryptoDexPool {
   venue_price_usd?: number | null;
   venue_price_basis?: "contract" | "symbol" | null;
   venue_price_deviation_pct?: number | null;
+  /** Por qué este pool de la búsqueda no cuenta en los totales (GUA-20261203-1). */
+  excluded_reason?: string | null;
   source_provider: string;
   retrieved_at: string | null;
   origin: string;
@@ -2036,6 +2038,9 @@ export interface CryptoDexLiquiditySummary {
   total_sellers_24h: number;
   dominant_dex: string | null;
   pools: CryptoDexPool[];
+  /** Pools que la búsqueda emparejó pero que no son el token de forma comprobable (GUA-20261203-1). */
+  excluded_pools?: CryptoDexPool[];
+  excluded_pool_count?: number;
   warnings: string[];
   source_provider: string;
   retrieved_at: string | null;

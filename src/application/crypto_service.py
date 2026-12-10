@@ -1535,6 +1535,13 @@ def _no_pool_reason(token: CryptoTokenRecord, liquidity: CryptoDexLiquiditySumma
     symbol = token.symbol.upper()
     if liquidity.lookup_strategy == "failed" or any("failed" in warning.lower() for warning in liquidity.warnings):
         return "the DEX pool lookup failed"
+    if liquidity.excluded_pool_count:
+        # La búsqueda encontró pools, pero ninguno es el token de forma comprobable (GUA-20261203-1).
+        count = liquidity.excluded_pool_count
+        return (
+            f"the pool search found no pool that is verifiably {symbol} ({count} left out of the totals; "
+            "see the warning)"
+        )
     if not token.contract_address:
         return f"it has no token contract for a DEX lookup, and the pool search found no {symbol} pair"
     if any("does not currently map" in warning for warning in liquidity.warnings):

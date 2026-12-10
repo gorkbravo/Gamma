@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CryptoToken } from "../api/types";
+import type { CryptoDexPool, CryptoToken } from "../api/types";
 import {
   buildLayerTreemap,
   cryptoAssetClassLabel,
@@ -8,6 +8,9 @@ import {
   flowExclusionNote,
   flowLeaders,
   formatCryptoPrice,
+  poolTapeContext,
+  poolTapeMeta,
+  poolTapeRows,
   poolVenuePrice,
   treemapArea
 } from "./crypto";
@@ -197,5 +200,28 @@ describe("pool venue price (GUA-20261202-8)", () => {
       meta: "pair side unclear",
       tone: ""
     });
+  });
+});
+
+
+describe("pool tape rows (GUA-20261203-1)", () => {
+  const pool = (pair_name: string, excluded_reason: string | null = null) =>
+    ({ pair_name, network: "solana", excluded_reason }) as CryptoDexPool;
+
+  it("lists the counted pools first and the left-out pools after them", () => {
+    const counted = Array.from({ length: 10 }, (_, index) => pool(`BTC / X${index}`));
+    const left = [pool("BTC / USDC", "price more than 10% from the aggregate")];
+    const rows = poolTapeRows({ pools: counted, excluded_pools: left });
+    expect(rows).toHaveLength(9);
+    expect(rows.at(-1)?.pair_name).toBe("BTC / USDC");
+    expect(poolTapeRows(null)).toEqual([]);
+  });
+
+  it("says why a pool is not counted", () => {
+    expect(poolTapeContext(pool("BTC / USDC", "neither side is BTC"))).toBe("solana | not counted: neither side is BTC");
+    expect(poolTapeContext(pool("BTC / RUNE"))).toBe("solana");
+    expect(poolTapeMeta({ dominant_dex: "thorchain", excluded_pool_count: 3 })).toBe("thorchain | 3 not counted");
+    expect(poolTapeMeta({ dominant_dex: "uniswap_v2", excluded_pool_count: 0 })).toBe("uniswap_v2");
+    expect(poolTapeMeta(null)).toBe("N/A");
   });
 });

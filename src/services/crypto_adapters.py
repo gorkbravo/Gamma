@@ -55,6 +55,13 @@ _PREFERRED_NARRATIVES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("Meme", "meme-token", ("meme", "memecoin")),
 )
 
+# GUA-20261203-1: un pool que la búsqueda empareja solo por símbolo cuenta en los totales DEX si su precio
+# está a menos de este porcentaje del agregado de CoinGecko. El 2026-12-03, los pares "BTC / USDC" de Solana
+# que sumaban 2.290 M USD de reserva a BTC cotizaban entre un 19 % y un 49 % por encima de Bitcoin.
+_SEARCH_PRICE_TOLERANCE_PCT = 10.0
+# Cuántos pools descartados se devuelven para enseñarlos con su motivo.
+_EXCLUDED_POOL_LIMIT = 6
+
 # GUA-20261202-6: categorías de CoinGecko cuyos miembros no miden flujo de investigación cripto. La rotación
 # de una stablecoin es liquidación y un activo tokenizado sigue un precio fuera de la cadena. La categoría
 # "tokenized-products" es "Tokenized Assets" (fondos, crédito, oro, acciones); no incluye BTC ni ETH
@@ -934,8 +941,20 @@ class GeckoTerminalAdapter:
                 warnings.append(f"DEX search fallback failed: {exc}")
 
         pools.sort(key=lambda pool: (-(pool.reserve_usd or 0.0), -(pool.volume_24h or 0.0), pool.dex.lower()))
-        # Cada pool lleva el precio del token elegido, del lado del par en el que está (GUA-20261202-8).
-        selected_pools = [_price_pool_for_token(pool, token) for pool in pools[:8]]
+        # Cada pool lleva el precio del token elegido, del lado del par en el que está (GUA-20261202-8). Los de
+        # la búsqueda por contrato siempre son el token; los de la búsqueda por nombre solo cuentan si lo son
+        # de forma comprobable, y los demás se devuelven aparte con el motivo (GUA-20261203-1).
+        counted: list[CryptoDexPoolRecord] = []
+        excluded: list[CryptoDexPoolRecord] = []
+        for pool in (_price_pool_for_token(pool, token) for pool in pools):
+            reason = None if lookup_strategy == "contract_lookup" else _search_exclusion_reason(pool, token)
+            if reason is None:
+                counted.append(pool)
+            else:
+                excluded.append(replace(pool, excluded_reason=reason))
+        if excluded:
+            warnings.append(_exclusion_warning(excluded, token))
+        selected_pools = counted[:8]
         dominant_pool = selected_pools[0] if selected_pools else None
         return CryptoDexLiquiditySummary(
             token_id=token.token_id,
@@ -949,12 +968,16 @@ class GeckoTerminalAdapter:
             total_sellers_24h=sum(pool.sellers_24h for pool in selected_pools),
             dominant_dex=dominant_pool.dex if dominant_pool is not None else None,
             pools=selected_pools,
+            excluded_pools=excluded[:_EXCLUDED_POOL_LIMIT],
+            excluded_pool_count=len(excluded),
             warnings=warnings,
             source_provider=self.provider,
             retrieved_at=max((pool.retrieved_at for pool in selected_pools if pool.retrieved_at is not None), default=retrieved_at),
             origin="geckoterminal.liquidity_summary",
             transformation_note=(
-                "Gamma aggregates the top matched pools by reserve_usd and volume_usd. Search-fallback pool matching is heuristic when no exact contract lookup is available. "
+                "Gamma aggregates the top matched pools by reserve_usd and volume_usd. Search-fallback pool matching is heuristic when no exact contract lookup is available, "
+                "so a search-matched pool counts only when one side of the pair is exactly the token's symbol and its price is within "
+                f"{_SEARCH_PRICE_TOLERANCE_PCT:.0f}% of CoinGecko's aggregate; the others are listed apart with the reason. "
                 "Each pool's price is the selected token's side of the pair, identified by contract address or, without one, by symbol; "
                 "its deviation is measured against CoinGecko's aggregate price from the screen's markets snapshot, so it includes up to "
                 "20 minutes of timing difference."
@@ -1178,6 +1201,44 @@ def _price_pool_for_token(pool: CryptoDexPoolRecord, token: CryptoTokenRecord) -
         venue_price_deviation_pct=deviation,
         price_change_pct_24h=pool.price_change_pct_24h if side == "base" else None,
     )
+
+
+def _search_exclusion_reason(pool: CryptoDexPoolRecord, token: CryptoTokenRecord) -> str | None:
+    """Por qué un pool de la búsqueda por nombre no cuenta en los totales; None si cuenta (GUA-20261203-1).
+
+    La búsqueda empareja por símbolo, y "BTC" también lo usan otros tokens: un pool solo cuenta si su lado
+    se identificó por contrato, o por un símbolo exacto con un precio a menos de la tolerancia del agregado.
+    """
+    if pool.venue_price_basis == "contract":
+        return None
+    symbol = token.symbol.strip().upper()
+    if pool.venue_side is None:
+        base_symbol, quote_symbol = _pair_symbols(pool.pair_name)
+        if base_symbol == symbol and quote_symbol == symbol:
+            return f"both sides read {symbol}"
+        return f"neither side is {symbol}"
+    if pool.venue_price_deviation_pct is None:
+        return "no price to check against the aggregate"
+    if abs(pool.venue_price_deviation_pct) > _SEARCH_PRICE_TOLERANCE_PCT:
+        return f"price more than {_SEARCH_PRICE_TOLERANCE_PCT:.0f}% from the aggregate"
+    return None
+
+
+def _exclusion_warning(excluded: list[CryptoDexPoolRecord], token: CryptoTokenRecord) -> str:
+    """Aviso con cuántos pools de la búsqueda quedan fuera de los totales y por qué (GUA-20261203-1)."""
+    counts: dict[str, int] = {}
+    for pool in excluded:
+        counts[pool.excluded_reason or ""] = counts.get(pool.excluded_reason or "", 0) + 1
+    breakdown = "; ".join(f"{count}: {reason}" for reason, count in counts.items())
+    total = len(excluded)
+    warning = f"Gamma left {total} search-matched pool{'s' if total != 1 else ''} out of the DEX totals ({breakdown})."
+    # La explicación del precio solo hace falta si algún pool quedó fuera por su precio.
+    if any(pool.excluded_reason and pool.excluded_reason.startswith("price more than") for pool in excluded):
+        warning += (
+            f" The pool search matches by symbol, so a pool priced more than {_SEARCH_PRICE_TOLERANCE_PCT:.0f}% from "
+            f"CoinGecko's aggregate most likely trades another token named {token.symbol.strip().upper()}."
+        )
+    return warning
 
 
 def _quote_symbol_from_pair(pair_name: str) -> str | None:
