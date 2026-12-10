@@ -19,6 +19,9 @@ const DEFAULT_API_PORT: u16 = 8000;
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(60);
 const FRONTEND_LOAD_TIMEOUT: Duration = Duration::from_secs(20);
 const BUNDLED_BACKEND_NAME: &str = "gamma-backend";
+// Pide a una build de desarrollo que arranque el backend empaquetado (por ejemplo, para probar
+// el paquete de PyInstaller con `tauri dev`). Sin ella, el desarrollo usa el backend del repositorio.
+const USE_BUNDLED_BACKEND_ENV: &str = "GAMMA_USE_BUNDLED_BACKEND";
 const LOG_TAIL_BYTES: usize = 2048;
 // Variable que pide al backend (src/api/desktop_entry.py) salir de forma ordenada cuando el shell
 // cierra su stdin. Solo el proceso padre puede hacerlo: no hay ningún endpoint de apagado.
@@ -49,6 +52,58 @@ impl BackendMode {
             Self::Bundled => "packaged",
         }
     }
+}
+
+/// Qué backend arrancar, según el tipo de build y lo que haya instalado.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum BackendChoice {
+    /// El ejecutable empaquetado con PyInstaller.
+    Bundled,
+    /// `python -m src.api.desktop_entry` desde el `.venv` del repositorio.
+    Repository,
+    /// Hacía falta el backend empaquetado y no está.
+    MissingBundle,
+}
+
+/// Decide qué backend arrancar.
+///
+/// - Release: el backend empaquetado. Si falta, solo se recurre al repositorio cuando se pide
+///   expresamente con GAMMA_REPO_ROOT; así una app instalada nunca usa en silencio el backend de
+///   desarrollo del equipo que la compiló.
+/// - Desarrollo: siempre el repositorio, salvo que GAMMA_USE_BUNDLED_BACKEND pida el paquete.
+///   `tauri dev` busca los recursos en target/debug/resources, donde puede quedar un paquete de
+///   hace meses. Usarlo en silencio dejaba el frontend actual hablando con un backend antiguo:
+///   el 2026-12-10, Connect respondía 404 porque un paquete de marzo no tenía
+///   `POST /system/connection`, y Gamma no podía conectar con TWS.
+fn choose_backend(
+    debug_build: bool,
+    bundled_requested: bool,
+    repo_root_override: bool,
+    bundle_available: bool,
+) -> BackendChoice {
+    if debug_build && !bundled_requested {
+        return BackendChoice::Repository;
+    }
+    if bundle_available {
+        return BackendChoice::Bundled;
+    }
+    if !debug_build && repo_root_override {
+        return BackendChoice::Repository;
+    }
+    BackendChoice::MissingBundle
+}
+
+/// Interpreta una variable de entorno booleana: "1", "true", "yes" u "on" (sin distinguir
+/// mayúsculas). Cualquier otro valor, o su ausencia, cuenta como desactivada.
+fn is_truthy(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
+}
+
+fn env_flag(name: &str) -> bool {
+    env::var(name).is_ok_and(|value| is_truthy(&value))
 }
 
 #[derive(Clone)]
@@ -474,7 +529,14 @@ fn resolve_backend_launch(app: &AppHandle) -> Result<BackendLaunch, String> {
         shell_failure.as_path(),
     ])?;
 
-    if let Some(executable) = bundled_backend_executable(app)? {
+    let bundled_executable = bundled_backend_executable(app)?;
+    let choice = choose_backend(
+        cfg!(debug_assertions),
+        env_flag(USE_BUNDLED_BACKEND_ENV),
+        env::var("GAMMA_REPO_ROOT").is_ok(),
+        bundled_executable.is_some(),
+    );
+    if let (BackendChoice::Bundled, Some(executable)) = (choice, bundled_executable) {
         let working_dir = executable
             .parent()
             .ok_or_else(|| {
@@ -514,15 +576,21 @@ fn resolve_backend_launch(app: &AppHandle) -> Result<BackendLaunch, String> {
         });
     }
 
-    if !allow_repository_backend() {
+    if choice == BackendChoice::MissingBundle {
         let resource_dir = app
             .path()
             .resource_dir()
             .map(|path| path.display().to_string())
             .unwrap_or_else(|_| "<unknown>".to_string());
-        return Err(format!(
-            "The packaged Gamma backend is missing from this installation (looked under {resource_dir}). Reinstall Gamma."
-        ));
+        return Err(if cfg!(debug_assertions) {
+            format!(
+                "{USE_BUNDLED_BACKEND_ENV} is set but no packaged backend was found under {resource_dir}. Package it with 'npm run backend:package' or unset {USE_BUNDLED_BACKEND_ENV} to use the repository backend."
+            )
+        } else {
+            format!(
+                "The packaged Gamma backend is missing from this installation (looked under {resource_dir}). Reinstall Gamma."
+            )
+        });
     }
 
     let repo_root = find_repo_root().ok_or_else(|| {
@@ -599,13 +667,6 @@ fn bundled_backend_executable(app: &AppHandle) -> Result<Option<PathBuf>, String
                 .join(executable_name(BUNDLED_BACKEND_NAME))
         })
         .find(|executable| executable.exists()))
-}
-
-/// En una build de release el backend debe venir empaquetado: recurrir al repositorio solo
-/// tiene sentido en desarrollo o si se pide explícitamente con GAMMA_REPO_ROOT. Así una app
-/// instalada nunca usa en silencio el backend de desarrollo del equipo que la compiló.
-fn allow_repository_backend() -> bool {
-    cfg!(debug_assertions) || env::var("GAMMA_REPO_ROOT").is_ok()
 }
 
 fn clear_startup_artifacts<'a>(paths: impl IntoIterator<Item = &'a Path>) -> Result<(), String> {
@@ -1303,6 +1364,45 @@ mod tests {
     fn exit_without_a_backend_does_nothing() {
         let slot: Mutex<Option<Child>> = Mutex::new(None);
         assert!(stop_child_slot(&slot, Duration::from_secs(1)).is_none());
+    }
+
+    #[test]
+    fn backend_choice_depends_on_the_build_and_on_explicit_requests() {
+        use BackendChoice::{Bundled, MissingBundle, Repository};
+        // (build de desarrollo, GAMMA_USE_BUNDLED_BACKEND, GAMMA_REPO_ROOT, paquete presente)
+        let cases = [
+            // Desarrollo: un paquete antiguo en target/debug/resources no sustituye al código actual.
+            ((true, false, false, true), Repository),
+            ((true, false, true, true), Repository),
+            ((true, false, false, false), Repository),
+            // Desarrollo: el paquete solo si se pide; si falta, se informa sin recurrir al repositorio.
+            ((true, true, false, true), Bundled),
+            ((true, true, true, false), MissingBundle),
+            // Release: siempre el paquete; el repositorio solo con GAMMA_REPO_ROOT si el paquete falta.
+            ((false, false, false, true), Bundled),
+            ((false, false, true, true), Bundled),
+            ((false, false, true, false), Repository),
+            ((false, false, false, false), MissingBundle),
+            // La variable de desarrollo no cambia nada en release.
+            ((false, true, false, true), Bundled),
+        ];
+        for ((debug, requested, repo_root, bundle), expected) in cases {
+            assert_eq!(
+                choose_backend(debug, requested, repo_root, bundle),
+                expected,
+                "debug={debug} requested={requested} repo_root={repo_root} bundle={bundle}"
+            );
+        }
+    }
+
+    #[test]
+    fn boolean_env_values_are_parsed_strictly() {
+        for value in ["1", "true", "TRUE", " yes ", "On"] {
+            assert!(is_truthy(value), "{value:?} should be truthy");
+        }
+        for value in ["", "0", "false", "no", "off", "bundled"] {
+            assert!(!is_truthy(value), "{value:?} should be falsy");
+        }
     }
 
     #[test]

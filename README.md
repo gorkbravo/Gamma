@@ -933,6 +933,8 @@ $env:MOCK_DATA="true"
 npm run tauri:dev
 ```
 
+In development (`npm run tauri:dev` and `src.desktop_launcher`) the shell always starts the repository backend (`.venv` + `python -m src.api.desktop_entry`), even when a packaged backend is left in `src-tauri/target/debug/resources/backend/`. To try the PyInstaller package with `tauri dev`, set `$env:GAMMA_USE_BUNDLED_BACKEND="1"` (the shell reports an error if the package is missing). Release builds always use the packaged backend.
+
 Windows installer (local build, nothing is published):
 
 Requirements: the repository `.venv` with `pip install pyinstaller`, Node dependencies in `frontend/`, and a Rust toolchain (`cargo`). The first release build compiles the Rust shell and takes several minutes.
