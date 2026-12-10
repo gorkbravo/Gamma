@@ -81,6 +81,14 @@ The numbers Gamma fetches are right. What is wrong is how it classifies tokens, 
     - The three largest are Solana "BTC / USDC" pools priced 19% to 49% above Bitcoin's aggregate price. They hold about $2.29B of the $2.35B reserve attributed to BTC, and the flow summary calls BTC's DEX liquidity "distributed and deep".
     - The matcher also accepts any pair name containing "BTC /", so "cirBTC / WBTC" and "kBTC / WBTC" count toward BTC. Since finding 8 these show "pair side unclear", because neither side is BTC.
     - Acceptance: a search-matched pool counts toward the totals only when one side of the pair is exactly the token's symbol and its price agrees with the aggregate within a stated tolerance. Excluded pools stay visible with the reason.
+    - Status: Fixed on 2026-12-10.
+      - A pool from the symbol search counts toward the DEX totals only when one side of the pair is exactly the token's symbol and its price is within 10% of CoinGecko's aggregate. Pools found by contract always count, so a real dislocation in the token's own pools stays visible.
+      - Excluded pools are returned apart with their reason: "price more than 10% from the aggregate", "neither side is BTC", "both sides read DOGE", or no price to check. A warning gives the count by reason.
+      - The Pool Tape lists them after the counted pools, in the secondary text colour, with "not counted: <reason>" under the network. Its header gives the count ("thorchain | 9 not counted").
+      - When every search-matched pool is excluded, the flow summary says the search found no pool that is verifiably the token, instead of reading flow from the excluded ones. Copilot's liquidity context carries the excluded count.
+      - Live on 2026-12-10, BTC: 3 pools count ($20.9M reserve, THORChain and Tron). 9 are left out: three Solana "BTC / USDC" pools at +32% to +65% ($2.24B), and six pairs such as "cirBTC / WBTC" with no BTC side. The flow summary now reads "highly concentrated and fragile" instead of "distributed and deep".
+      - DOGE: 8 pools count within 1.4% of the aggregate, and "DOGE / DOGE" is left out. PEPE (contract lookup): all 8 count, unchanged.
+      - Checked in the dark and light themes.
 
 ## Unconfirmed Observation
 
@@ -92,4 +100,4 @@ Partially met. Chain and pricing basis are visible for PEPE: Ethereum, contract 
 
 ## Suggested Order
 
-Findings 1–3 first: they make the layer treemap, the narrative screens and the relative-context reads wrong while every input number is right. They were fixed on 2026-12-02 (see each status). Findings 4 to 10 were fixed on 2026-12-03. Finding 11, found while verifying 8, is open: BTC's DEX totals count pools of other tokens named BTC. Crypto's Copilot context should be exercised after it, since it carries the same labels, market basis and pool prices.
+Findings 1–3 first: they make the layer treemap, the narrative screens and the relative-context reads wrong while every input number is right. They were fixed on 2026-12-02 (see each status). Findings 4 to 10 were fixed on 2026-12-03. Finding 11, found while verifying 8, was fixed on 2026-12-10: search-matched pools of other tokens named BTC no longer count toward BTC's DEX totals. Crypto's Copilot context should be exercised next, since it carries the same labels, market basis and pool prices.
