@@ -107,7 +107,7 @@ Recorded in the spec's [Live check, 2026-11-24](../idea_workspace_spec.md#live-c
 
 - **P0** GUA-20261124-10: make the Script runtime complete on the configured model (or pin a model that executes the wrapper verbatim), then rerun the quant Script tasks. Resolved 2026-11-25 on `claude/script-runtime-completion` with `gpt-5.6-luna` (Script tasks rerun through the API). `.env.example` sets `gpt-5.6-luna` (2026-11-26), and the work was merged into main on 2026-11-26 (merge commit b46041f). The local root `.env` was switched to `gpt-5.6-luna` on 2026-11-26; the UI re-score passed on 2026-12-02 (below).
 - **P2** GUA-20261124-3 to -8, -12, -13 and the nits above. Open. (GUA-20261124-9 was fixed on 2026-11-25 and merged into main on 2026-11-28. GUA-20261124-11 was fixed on 2026-12-02; see the re-score.)
-- **P2** GUA-20261202-20 and -21: fixed on 2026-12-11 on branch `claude/ideas-portfolio-followups` (not merged yet). The re-score nits remain open; see the re-score.
+- **P2** GUA-20261202-20 and -21: fixed on 2026-12-11 on branch `claude/ideas-portfolio-followups`, merged into main on 2026-12-11 (merge commit 7475fe9). The re-score nits remain open; see the re-score.
 
 ## Quant re-score, 2026-12-02
 
@@ -158,7 +158,7 @@ Code: `frontend/src/lib/idea-script-picker.ts` and `frontend/src/components/Idea
 
 ### Fixes, 2026-12-11
 
-On branch `claude/ideas-portfolio-followups`, not merged yet:
+On branch `claude/ideas-portfolio-followups`, merged into main on 2026-12-11 (merge commit 7475fe9):
 
 - GUA-20261202-20: when a listed, attachable run is chosen, the form reads the run's analytics report (`GET /research/strategy-lab/script-runs/{id}/analytics`) and writes one map row per instrument in its weight book. A row is filled from a ticker or CoinGecko namespace, or from a ticker-shaped label ("AAPL"); otherwise it is left as `research:x = `. Attach stays disabled with the unmapped instruments named ("Map research:asset (Synthetic asset) to a ticker or CoinGecko id"). A map the user edited is not overwritten, and the error banner no longer shows the HTTP status prefix. Checked in the browser against a local mock backend with the E5 fixture runtime: the row was prefilled, Attach named the instrument, and after typing `SPY etf` the signal attached.
 - GUA-20261202-21: Risk sends the lookback of the result on screen (or of the control when nothing is computed) and its benchmark; `run_risk` honours an attached lookback within the same bounds as `run_test` (60 to 1,512 sessions), and an idea's own legs keep 252. The dialog says "over the last N sessions, as shown". Checked in the browser: at 756D the snapshot stored 756 sessions and 756 observations, with volatility 7.37% against 7.4% on screen. A backend regression test fails without the change.

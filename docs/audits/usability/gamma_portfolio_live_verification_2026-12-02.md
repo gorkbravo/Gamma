@@ -20,7 +20,7 @@ The live gate passed after two same-evening fixes. Snapshot, local history, perf
 
 The Risk re-verification passed. Switching between the live account and a Strategy Lab research book never put holdings under the wrong header in any of the six Risk modes, and every computed result followed the computed source. The same check found that the live account's dependency network paired every instrument with a duplicate of itself (GUA-20261202-13, fixed and re-verified live).
 
-Four P3 findings were left open (GUA-20261202-15 to -18). All four were fixed on 2026-12-11 on branch `claude/ideas-portfolio-followups` (not merged yet); -15 still needs its live retest during the regular session.
+Four P3 findings were left open (GUA-20261202-15 to -18). All four were fixed on 2026-12-11 on branch `claude/ideas-portfolio-followups` and merged into main on 2026-12-11 (merge commit 7475fe9); -15 still needs its live retest during the regular session.
 
 ## Portfolio: What Was Checked Against TWS
 
