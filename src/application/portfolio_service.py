@@ -404,7 +404,11 @@ class PortfolioService:
         missing_quote_symbols: list[str] = []
         cached_quote_symbols: list[str] = []
         delayed_quote_symbols: list[str] = []
+        close_quote_symbols: list[str] = []
         for warning in snapshot.warnings:
+            close_match = re.search(r"^Last close used for (.+?);", warning, flags=re.IGNORECASE)
+            if close_match:
+                close_quote_symbols.append(close_match.group(1).strip().upper())
             missing_match = re.search(
                 r"Snapshot quote missing for ([^;]+?)(; using cached value)?$",
                 warning,
@@ -436,6 +440,7 @@ class PortfolioService:
         missing_quote_symbols = list(dict.fromkeys(missing_quote_symbols))
         cached_quote_symbols = list(dict.fromkeys(cached_quote_symbols))
         delayed_quote_symbols = list(dict.fromkeys(delayed_quote_symbols))
+        close_quote_symbols = list(dict.fromkeys(close_quote_symbols))
         account_summary_available = bool(snapshot.account_summary)
         connection_ready = bool(self.client.mock or self.client.is_connected())
         snapshot_failed = any(
@@ -479,9 +484,15 @@ class PortfolioService:
             freshness_label = "mocked"
         elif delayed_quote_symbols or market_data_mode in {"delayed", "delayed_frozen"}:
             freshness_label = "delayed"
-        elif cached_quote_symbols:
+        elif cached_quote_symbols or close_quote_symbols:
             freshness_label = "stale"
         elif market_data_mode in {"live", "frozen"}:
+            freshness_label = "live"
+        elif market_data_mode == "auto" and self._auto_quotes_all_live(
+            request, requested_symbols, missing_quote_symbols, quote_operation_failed
+        ):
+            # GUA-20261202-15: en Auto, si ninguna cotización cayó a diferida, caché o cierre anterior y todas
+            # llegaron, vienen de la suscripción en tiempo real (fuera de sesión, el último cruce).
             freshness_label = "live"
         elif state in {
             PortfolioSnapshotState.UNAVAILABLE,
@@ -542,6 +553,7 @@ class PortfolioService:
             for position in requested_positions
             if position.resolved_display_symbol().upper() in delayed_quote_set
         )
+        snapshot.close_quote_symbols = close_quote_symbols
         snapshot.available_value_count = sum(
             1
             for position in snapshot.positions
@@ -551,6 +563,25 @@ class PortfolioService:
                 or position.market_value is not None
                 or position.base_market_value is not None
             )
+        )
+
+    @staticmethod
+    def _auto_quotes_all_live(
+        request: PortfolioSnapshotRequest,
+        requested_symbols: list[str],
+        missing_quote_symbols: list[str],
+        quote_operation_failed: bool,
+    ) -> bool:
+        """Si en modo Auto se pidieron cotizaciones de instantánea y todas llegaron sin respaldo.
+
+        Quien llama ya descartó las diferidas, las de caché y los cierres anteriores; aquí solo queda
+        comprobar que hubo cotizaciones que clasificar y que ninguna faltó.
+        """
+        return bool(
+            str(request.quote_mode).lower() == "snapshot"
+            and requested_symbols
+            and not missing_quote_symbols
+            and not quote_operation_failed
         )
 
     def _finalize_performance_result(

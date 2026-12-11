@@ -197,6 +197,67 @@ export interface SignalScriptDraft {
   window: "anchored" | "rolling";
 }
 
+/** Un instrumento declarado en el gamma_analytics.json de la ejecución (contrato `Instrument`). */
+export interface DeclaredInstrument {
+  instrument_id: string;
+  namespace: string;
+  native_id: string;
+  label: string;
+}
+
+// Espejo de TICKER_NAMESPACES y CRYPTO_NAMESPACES en src/application/idea_signals.py: el backend
+// resuelve estos espacios de nombres por su cuenta, sin fila en el mapa.
+const TICKER_NAMESPACES = new Set(["ticker", "symbol", "yahoo", "yfinance", "equity", "etf"]);
+const CRYPTO_NAMESPACES = new Set(["coingecko", "crypto"]);
+// Una etiqueta con forma de ticker ("AAPL", "BRK.B", "RDS-A") se ofrece como símbolo; el usuario puede cambiarla.
+const TICKER_LABEL = /^[A-Z][A-Z0-9]{0,5}(?:[.-][A-Z0-9]{1,3})?$/;
+
+/** Si el backend resuelve el instrumento sin que el usuario lo mapee. */
+export function resolvedByGamma(instrument: DeclaredInstrument): boolean {
+  const namespace = instrument.namespace.trim().toLowerCase();
+  return TICKER_NAMESPACES.has(namespace) || CRYPTO_NAMESPACES.has(namespace);
+}
+
+/** El símbolo que se propone para un instrumento declarado, o null si hay que mapearlo a mano. */
+export function suggestedMapping(instrument: DeclaredInstrument): IdeaSignalInstrument | null {
+  const namespace = instrument.namespace.trim().toLowerCase();
+  if (CRYPTO_NAMESPACES.has(namespace)) return { symbol: instrument.native_id, entity_type: "crypto" };
+  if (TICKER_NAMESPACES.has(namespace)) return { symbol: instrument.native_id, entity_type: namespace === "etf" ? "etf" : "equity" };
+  const label = instrument.label.trim();
+  return TICKER_LABEL.test(label) ? { symbol: label, entity_type: "equity" } : null;
+}
+
+/**
+ * Una fila por instrumento declarado (GUA-20261202-20): "research:aapl = AAPL equity" cuando la etiqueta
+ * resuelve y "research:foo = " cuando hay que completarla.
+ */
+export function prefillInstrumentMap(declared: DeclaredInstrument[]): string {
+  return declared
+    .map((instrument) => {
+      const mapping = suggestedMapping(instrument);
+      return mapping ? `${instrument.instrument_id} = ${mapping.symbol} ${mapping.entity_type}` : `${instrument.instrument_id} = `;
+    })
+    .join("\n");
+}
+
+/** Instrumentos declarados que ni el mapa ni el backend resuelven: con ellos, Attach fallaría. */
+export function unmappedInstruments(declared: DeclaredInstrument[], instruments: Record<string, IdeaSignalInstrument>): DeclaredInstrument[] {
+  return declared.filter((instrument) => !instruments[instrument.instrument_id] && !resolvedByGamma(instrument));
+}
+
+/** "Map research:foo (Foo Corp) and research:bar (Bar) to a ticker or CoinGecko id". */
+function unmappedReason(unmapped: DeclaredInstrument[]): string {
+  const named = unmapped.slice(0, 3).map((item) => (item.label && item.label !== item.instrument_id ? `${item.instrument_id} (${item.label})` : item.instrument_id));
+  const rest = unmapped.length - named.length;
+  const list = rest > 0 ? `${named.join(", ")} and ${rest} more` : named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0];
+  return `Map ${list} to a ticker or CoinGecko id`;
+}
+
+/** Quita el prefijo de estado HTTP ("422 Unprocessable Entity: ") de un error del backend; el detalle ya lo explica. */
+export function withoutHttpStatus(message: string): string {
+  return message.replace(/^\d{3}(?: [^:]+)?: (?=\S)/, "");
+}
+
 /** "research:asset = SPY etf" lines → the instrument map; invalid lines are reported. */
 export function parseInstrumentMap(textValue: string): { instruments: Record<string, IdeaSignalInstrument>; errors: string[] } {
   const instruments: Record<string, IdeaSignalInstrument> = {};
@@ -206,6 +267,9 @@ export function parseInstrumentMap(textValue: string): { instruments: Record<str
     .map((line) => line.trim())
     .filter(Boolean)
     .forEach((line, index) => {
+      // "research:foo =" sin símbolo es una fila prellenada aún sin completar: no es un error de formato,
+      // y la comprobación contra los instrumentos declarados la nombra.
+      if (/^.+?\s*=$/.test(line)) return;
       const match = /^(.+?)\s*=\s*(\S+)(?:\s+(equity|etf|crypto))?$/i.exec(line);
       if (!match) {
         errors.push(`Line ${index + 1}: use "instrument id = TICKER [equity|etf|crypto]"`);
@@ -219,12 +283,22 @@ export function parseInstrumentMap(textValue: string): { instruments: Record<str
   return { instruments, errors };
 }
 
-/** The request body for a Script run, or the reason it cannot be sent yet. */
-export function buildScriptPayload(draft: SignalScriptDraft): { payload: IdeaSignalPayload | null; reason: string } {
+/**
+ * The request body for a Script run, or the reason it cannot be sent yet. `declared` son los instrumentos que
+ * la ejecución declara para su libro de pesos, cuando se conocen: si alguno queda sin mapear, Attach no se envía.
+ */
+export function buildScriptPayload(
+  draft: SignalScriptDraft,
+  declared: DeclaredInstrument[] | null = null,
+): { payload: IdeaSignalPayload | null; reason: string } {
   const runId = draft.runId.trim();
   if (!runId) return { payload: null, reason: "Paste the run id from Strategy Lab" };
   const { instruments, errors } = parseInstrumentMap(draft.instrumentMap);
   if (errors.length) return { payload: null, reason: errors[0] };
+  if (draft.outputKind === "weights" && declared) {
+    const unmapped = unmappedInstruments(declared, instruments);
+    if (unmapped.length) return { payload: null, reason: unmappedReason(unmapped) };
+  }
   let validation: IdeaSignalPayload["validation"] = null;
   if (draft.sweepId.trim()) {
     const train = Number(draft.trainObservations);

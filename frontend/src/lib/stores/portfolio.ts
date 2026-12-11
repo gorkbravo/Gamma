@@ -5,6 +5,7 @@ import {
   classifyHistoryStatus,
   classifyPerformanceStatus,
   classifySnapshotStatus,
+  historyBehindSnapshot,
   initialHistoryRequestState,
   initialPerformanceRequestState,
   initialSnapshotRequestState,
@@ -153,6 +154,11 @@ async function runPortfolioSnapshotLoad(): Promise<boolean> {
     portfolioSnapshot.set(snapshot);
     markSnapshotSuccess(snapshot);
     applySnapshotHistoryHealth(snapshot);
+    // GUA-20261202-16: el snapshot escribe el punto del día en el histórico local, pero el histórico se pidió en
+    // paralelo y pudo leerse antes de esa escritura. Si va por detrás, se vuelve a leer una vez.
+    if (historyBehindSnapshot(get(portfolioHistory), snapshot)) {
+      await loadPortfolioHistoryData();
+    }
     const preferences = get(portfolioPreferences);
     const performanceLoaded = await loadPortfolioPerformanceData({
       snapshot,

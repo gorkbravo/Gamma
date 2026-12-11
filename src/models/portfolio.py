@@ -132,6 +132,8 @@ class PortfolioSnapshot:
     cached_quote_symbols: List[str] = field(default_factory=list)
     delayed_quote_count: int = 0
     delayed_quote_symbols: List[str] = field(default_factory=list)
+    # GUA-20261202-15: cotizaciones que son el último cierre de una sesión anterior, no una marca de esta.
+    close_quote_symbols: List[str] = field(default_factory=list)
     available_value_count: int = 0
     history_store_health: PortfolioHistoryHealth | None = None
     warnings: List[str] = field(default_factory=list)

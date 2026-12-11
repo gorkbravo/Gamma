@@ -642,6 +642,8 @@ export interface PortfolioSnapshot {
   cached_quote_symbols?: string[];
   delayed_quote_count?: number;
   delayed_quote_symbols?: string[];
+  /** GUA-20261202-15: quotes that are a previous session's close, not a mark from this one. */
+  close_quote_symbols?: string[];
   available_value_count?: number;
   history_store_health?: PortfolioHistoryHealth | null;
 }

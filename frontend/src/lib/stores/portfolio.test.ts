@@ -54,6 +54,34 @@ describe("portfolio request orchestration", () => {
     expect(requests.filter((path) => path.includes("/portfolio/performance"))).toHaveLength(1);
   });
 
+  it("reloads history once when the snapshot wrote a point the parallel read missed (GUA-20261202-16)", async () => {
+    const written = { ...makeHistory().health!, point_count: 3, last_timestamp: "2026-07-28T10:00:00Z", last_write_at: "2026-07-28T10:00:00Z" };
+    let historyReads = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const path = String(input);
+        if (path.includes("/portfolio/snapshot")) return jsonResponse(makeSnapshot({ history_store_health: written }));
+        if (path.includes("/portfolio/history")) {
+          historyReads += 1;
+          // La primera lectura llega antes de la escritura del snapshot; la segunda ya la ve.
+          return jsonResponse(historyReads === 1 ? makeHistory() : makeHistory({ health: written }));
+        }
+        if (path.includes("/portfolio/performance")) return jsonResponse(makePerformance("SPY"));
+        throw new Error(`Unexpected request ${path}`);
+      })
+    );
+
+    expect(await loadPortfolioSnapshotData()).toBe(true);
+    expect(historyReads).toBe(2);
+    expect(get(portfolioHistory)?.health?.point_count).toBe(3);
+
+    // Si el histórico ya recoge la escritura, no hay segunda lectura.
+    historyReads = 1;
+    expect(await loadPortfolioSnapshotData()).toBe(true);
+    expect(historyReads).toBe(2);
+  });
+
   it("retains the last good snapshot and performance when a typed unavailable snapshot arrives", async () => {
     const priorSnapshot = makeSnapshot({ timestamp: "2026-07-26T10:00:00Z" });
     const priorPerformance = makePerformance("SPY");

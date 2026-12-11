@@ -862,6 +862,12 @@ class IBKRClient:
                         continue
                     pos.market_price = float(quote.price)
                     pos.market_value = float(quote.price) * pos.quantity
+                    # GUA-20261202-15: un "close" en tiempo real es el cierre de una sesión anterior, no una
+                    # marca de esta; se avisa para que la frescura no lo presente como en vivo.
+                    if quote.field == "close" and not quote.delayed:
+                        snapshot.warnings.append(
+                            f"Last close used for {contract.symbol}; no trade or quote yet this session"
+                        )
             except Exception as exc:
                 logger.error("Snapshot quote fetch failed: %s", exc)
                 snapshot.warnings.append(

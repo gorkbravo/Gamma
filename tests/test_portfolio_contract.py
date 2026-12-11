@@ -234,6 +234,41 @@ def test_snapshot_cached_quote_is_separate_from_truly_missing_quote_coverage(tmp
         runtime.shutdown()
 
 
+@pytest.mark.parametrize(
+    ("warnings", "expected_freshness", "expected_close"),
+    [
+        # Todas las cotizaciones llegaron de la suscripción en tiempo real: en Auto es "live", no "unknown".
+        ([], "live", []),
+        # Una cotización cayó a datos diferidos: manda el diferido.
+        (["Delayed market data for LMT"], "delayed", []),
+        # El precio es el cierre de una sesión anterior: no se presenta como en vivo.
+        (["Last close used for LMT; no trade or quote yet this session"], "stale", ["LMT"]),
+        # Sin precio no hay nada que clasificar como en vivo.
+        (["Snapshot quote missing for LMT"], "unknown", []),
+    ],
+)
+def test_auto_mode_classifies_quotes_that_did_not_fall_back_as_live(tmp_path, warnings, expected_freshness, expected_close):
+    """GUA-20261202-15: en Auto, la frescura ya no se queda en "unknown" con todas las cotizaciones en vivo."""
+    client, runtime = _build_client(tmp_path)
+    try:
+        runtime.client.mock = False
+        runtime.client.is_connected = lambda: True
+        runtime.client.account_subscription_usable = lambda: True
+        runtime.market_data.market_data_mode = "auto"
+        runtime.client.fetch_snapshot = lambda *args, **kwargs: _live_snapshot(
+            summary={"NetLiquidation:USD": "125"},
+            positions=[_position()],
+            warnings=warnings,
+        )
+
+        payload = client.get("/portfolio/snapshot").json()
+        assert payload["market_data_mode"] == "auto"
+        assert payload["freshness_label"] == expected_freshness
+        assert payload["close_quote_symbols"] == expected_close
+    finally:
+        runtime.shutdown()
+
+
 def test_performance_drains_provider_cache_warnings_and_labels_stale_history(tmp_path):
     client, runtime = _build_client(tmp_path)
     try:

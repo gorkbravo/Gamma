@@ -2,6 +2,7 @@
 // existing read-only Strategy Lab listings; it never starts a run.
 
 import { getJson } from "./api/client";
+import type { DeclaredInstrument } from "./idea-signals";
 
 export interface PickerScript {
   script_id: string;
@@ -52,6 +53,34 @@ export async function loadPickerRuns(scriptId: string): Promise<PickerRun[]> {
 
 export async function loadPickerSweeps(scriptId: string): Promise<PickerSweep[]> {
   return (await getJson<PickerSweep[]>(`${BASE}/scripts/${encodeURIComponent(scriptId)}/sweeps`)) ?? [];
+}
+
+/** Lo que el informe de solo lectura `GET …/script-runs/{id}/analytics` dice de cada gamma_analytics.json. */
+export interface RunAnalyticsReport {
+  artifacts: Array<{
+    valid: boolean;
+    instruments?: DeclaredInstrument[];
+    results?: Array<{ result: { kind?: string; instrument_id?: string } }>;
+  }>;
+}
+
+/**
+ * Instrumentos del libro de pesos de una ejecución (GUA-20261202-20), o null cuando el informe no permite
+ * saberlo (ningún fichero válido, o varios: el backend tampoco elegiría). Sin resultados de pesos, se devuelven
+ * todos los declarados.
+ */
+export function weightBookInstruments(report: RunAnalyticsReport): DeclaredInstrument[] | null {
+  const valid = report.artifacts.filter((artifact) => artifact.valid);
+  if (valid.length !== 1) return null;
+  const declared = valid[0].instruments ?? [];
+  const weighted = new Set(
+    (valid[0].results ?? []).filter((item) => item.result.kind === "weights" && item.result.instrument_id).map((item) => item.result.instrument_id as string),
+  );
+  return weighted.size ? declared.filter((instrument) => weighted.has(instrument.instrument_id)) : declared;
+}
+
+export async function loadRunInstruments(runId: string): Promise<DeclaredInstrument[] | null> {
+  return weightBookInstruments(await getJson<RunAnalyticsReport>(`${BASE}/script-runs/${encodeURIComponent(runId)}/analytics`));
 }
 
 // Aviso que añade el servicio de Script cuando el runtime no confirma el SHA-256 exacto del código

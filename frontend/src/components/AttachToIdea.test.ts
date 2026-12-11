@@ -95,6 +95,11 @@ describe("idea attach builders", () => {
     await risk.target?.attach("idea2");
     expect(run).toHaveBeenLastCalledWith("idea2", expect.objectContaining({ kind: "risk", book: expect.objectContaining({ source: "risk_tab" }) }));
     expect(riskAttachTarget(null, run).reason).toBe("Open a Strategy Lab research book in Risk first.");
+    // GUA-20261202-21: la ventana y el benchmark de la vista viajan con el libro y el diálogo nombra la ventana.
+    const shown = riskAttachTarget(COMPOSITION, run, { lookbackDays: 756, benchmark: "qqq" });
+    expect(shown.target?.summary).toContain("over the last 756 sessions, as shown");
+    await shown.target?.attach("idea3");
+    expect(run).toHaveBeenLastCalledWith("idea3", expect.objectContaining({ kind: "risk", book: expect.objectContaining({ lookback_days: 756, benchmark: "QQQ" }) }));
   });
 
   it("labels picker runs and refuses safe previews and unfinished runs", () => {

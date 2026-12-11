@@ -206,7 +206,10 @@ class IdeaAnalysisService:
         legs = self._attached_legs(attached) if attached else self._legs(idea, "risk-checked")
         now = self._clock()
         benchmark = self._benchmark(idea, attached)
-        composition = self._compose(idea, legs, lookback_days=TEST_LOOKBACK_DAYS, now=now, benchmark=benchmark, name=self._name(idea, attached))
+        risk_lookback = self._risk_lookback(attached)
+        # La composición debe cubrir al menos la ventana de riesgo, o Risk recortaría a menos sesiones de las pedidas.
+        composition_lookback = max(TEST_LOOKBACK_DAYS, risk_lookback)
+        composition = self._compose(idea, legs, lookback_days=composition_lookback, now=now, benchmark=benchmark, name=self._name(idea, attached))
         book = PortfolioSnapshot(
             timestamp=now,
             base_currency="USD",
@@ -225,7 +228,7 @@ class IdeaAnalysisService:
             RiskComputeRequest(
                 snapshot=book,
                 alpha=RISK_ALPHA,
-                lookback_days=RISK_LOOKBACK_DAYS,
+                lookback_days=risk_lookback,
                 horizon_days=1,
                 mc_horizon_days=10,
                 mc_simulation_model="Gaussian",
@@ -294,7 +297,7 @@ class IdeaAnalysisService:
             created_at=now,
             legs=legs,
             benchmark=benchmark,
-            lookback_days=RISK_LOOKBACK_DAYS,
+            lookback_days=risk_lookback,
             window_start=min(window) if window else None,
             window_end=max(window) if window else None,
             observations=len(window),
@@ -372,6 +375,17 @@ class IdeaAnalysisService:
         if attached is not None:
             return f"{ATTACHED_SOURCES[attached.source]}: {attached.label}"[:120]
         return f"Idea: {idea.title}"[:120]
+
+    @staticmethod
+    def _risk_lookback(attached: AttachedBook | None) -> int:
+        """Ventana del snapshot de riesgo (GUA-20261202-21).
+
+        Un libro adjuntado desde Risk o Strategy Lab trae la ventana que el usuario estaba viendo y se respeta,
+        acotada como en ``run_test``; sin ella (las patas de la propia idea) se mantienen 252 sesiones.
+        """
+        if attached is not None and attached.lookback_days:
+            return max(TEST_MIN_OBSERVATIONS, min(int(attached.lookback_days), TEST_LOOKBACK_DAYS * 2))
+        return RISK_LOOKBACK_DAYS
 
     @staticmethod
     def _benchmark(idea: Idea, attached: AttachedBook | None = None) -> str:

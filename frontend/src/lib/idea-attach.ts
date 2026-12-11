@@ -144,15 +144,30 @@ export function strategyLabAttachTarget(input: StrategyLabAttachInput, run: Atta
   return { target: null, reason: input.result ? "This result has no source Ideas can attach again." : "Analyze or compose a strategy first." };
 }
 
+/** Lo que la vista de Risk muestra en pantalla y el snapshot debe repetir (GUA-20261202-21). */
+export interface RiskViewControls {
+  lookbackDays?: number | null;
+  benchmark?: string | null;
+}
+
 /** What "Attach to idea" does on Risk when it shows a Strategy Lab research book. */
-export function riskAttachTarget(composition: StrategyLabCompositionResult | null | undefined, run: AttachRunner): { target: IdeaAttachTarget | null; reason: string } {
-  const { book, reason } = compositionBook(composition, "risk_tab");
-  if (!book) return { target: null, reason: composition ? reason : "Open a Strategy Lab research book in Risk first." };
+export function riskAttachTarget(
+  composition: StrategyLabCompositionResult | null | undefined,
+  run: AttachRunner,
+  view: RiskViewControls = {},
+): { target: IdeaAttachTarget | null; reason: string } {
+  const { book: composed, reason } = compositionBook(composition, "risk_tab");
+  if (!composed) return { target: null, reason: composition ? reason : "Open a Strategy Lab research book in Risk first." };
+  // El snapshot se recalcula con la ventana y el benchmark de la vista, no con los del compositor.
+  const lookback = view.lookbackDays && view.lookbackDays > 0 ? Math.round(view.lookbackDays) : composed.lookback_days;
+  const benchmark = view.benchmark?.trim() ? view.benchmark.trim().toUpperCase() : composed.benchmark;
+  const book: IdeaAttachedBook = { ...composed, lookback_days: lookback ?? null, benchmark: benchmark ?? null };
+  const window = lookback ? `over the last ${lookback} sessions, as shown` : "over 252 sessions";
   return {
     target: {
       kindLabel: "Risk snapshot",
       label: book.label,
-      summary: "Gamma runs Risk on this book again (95% one-day VaR, expected shortfall, stress replay) and keeps the snapshot in the idea.",
+      summary: `Gamma runs Risk on this book again ${window} (95% one-day VaR, expected shortfall, stress replay) and keeps the snapshot in the idea.`,
       attach: (ideaId) => run(ideaId, { kind: "risk", book }),
     },
     reason: "",

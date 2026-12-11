@@ -3,6 +3,7 @@ import type {
   PortfolioHistoryResponse,
   PortfolioPerformanceResponse,
   PortfolioSnapshot,
+  ProviderUsageResponse,
   SystemStatus
 } from "../api/types";
 import {
@@ -17,6 +18,7 @@ import {
   initialHistoryRequestState,
   initialPerformanceRequestState,
   initialSnapshotRequestState,
+  isUsableSnapshot,
   lookbackDaysForPortfolioTimeframe,
   positionQuoteStatus
 } from "./portfolio";
@@ -315,6 +317,44 @@ describe("portfolio view model helpers", () => {
       }).label
     ).toBe("Missing");
     expect(lookbackDaysForPortfolioTimeframe("max")).toBe(2520);
+  });
+
+  it("keeps one coherent degraded state: no success under Disconnected and no 'remains visible' cold (GUA-20261202-17)", () => {
+    const offline = makeSystemStatus({
+      connection: { connected: false, status_text: "Status: Disconnected", action_text: "Connect", action_enabled: true, active_account: null }
+    });
+    const healthyUsage = {
+      health: [{ provider_id: "ibkr", health_status: "healthy", reason: "Recent provider requests succeeded." }]
+    } as unknown as ProviderUsageResponse;
+    // La respuesta fallida que el store guarda en un arranque en frío.
+    const coldFailure = makeSnapshot({ state: "unavailable", connection_ready: false, positions: [], account_summary: {} });
+    const base = {
+      history: null,
+      performance: null,
+      snapshotState: { ...initialSnapshotRequestState(), status: "unavailable" as const },
+      historyState: initialHistoryRequestState(),
+      performanceState: initialPerformanceRequestState(),
+      systemStatus: offline,
+      providerUsage: healthyUsage
+    };
+    const tws = derivePortfolioReadiness({ ...base, snapshot: coldFailure }).rows.find((row) => row.label === "TWS Connection");
+    expect(tws).toMatchObject({ value: "Disconnected", detail: "Status: Disconnected" });
+
+    const cold = derivePortfolioNotices({ ...base, snapshot: coldFailure }).find((notice) => notice.id === "snapshot-failed");
+    expect(cold?.title).toBe("Portfolio snapshot unavailable");
+    expect(cold?.detail).not.toContain("remains visible");
+    expect(isUsableSnapshot(coldFailure)).toBe(false);
+
+    // Tras un snapshot correcto, ese sí sigue visible.
+    const kept = derivePortfolioNotices({ ...base, snapshot: makeSnapshot() }).find((notice) => notice.id === "snapshot-failed");
+    expect(kept?.detail).toContain("remains visible");
+  });
+
+  it("calls Auto quotes live when the snapshot does and names a previous close (GUA-20261202-15)", () => {
+    const auto = makeSnapshot({ market_data_mode: "auto", freshness_label: "live" });
+    expect(positionQuoteStatus(auto, positions[1])).toMatchObject({ label: "Live", tone: "positive" });
+    const closed = makeSnapshot({ market_data_mode: "auto", freshness_label: "stale", close_quote_symbols: [positions[1].symbol] });
+    expect(positionQuoteStatus(closed, positions[1])).toMatchObject({ label: "Last close", tone: "warning" });
   });
 });
 

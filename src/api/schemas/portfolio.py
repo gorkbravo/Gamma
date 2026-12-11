@@ -123,6 +123,7 @@ class PortfolioSnapshotModel(BaseModel):
     cached_quote_symbols: list[str] = Field(default_factory=list)
     delayed_quote_count: int = 0
     delayed_quote_symbols: list[str] = Field(default_factory=list)
+    close_quote_symbols: list[str] = Field(default_factory=list)
     available_value_count: int = 0
     history_store_health: "PortfolioHistoryHealthModel | None" = None
     warnings: list[str] = Field(default_factory=list)
@@ -160,6 +161,7 @@ class PortfolioSnapshotModel(BaseModel):
             cached_quote_symbols=list(snapshot.cached_quote_symbols),
             delayed_quote_count=snapshot.delayed_quote_count,
             delayed_quote_symbols=list(snapshot.delayed_quote_symbols),
+            close_quote_symbols=list(snapshot.close_quote_symbols),
             available_value_count=snapshot.available_value_count,
             history_store_health=(
                 PortfolioHistoryHealthModel.from_domain(snapshot.history_store_health)
@@ -201,6 +203,7 @@ class PortfolioSnapshotModel(BaseModel):
             cached_quote_symbols=list(self.cached_quote_symbols),
             delayed_quote_count=self.delayed_quote_count,
             delayed_quote_symbols=list(self.delayed_quote_symbols),
+            close_quote_symbols=list(self.close_quote_symbols),
             available_value_count=self.available_value_count,
             history_store_health=(
                 self.history_store_health.to_domain()
