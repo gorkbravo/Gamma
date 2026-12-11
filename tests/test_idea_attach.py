@@ -86,6 +86,19 @@ def test_a_risk_book_attaches_as_a_risk_snapshot(demo_client):
     assert response.json()["journal"][-1]["body"].startswith("Attached a Risk risk run of Risk research book")
 
 
+def test_a_risk_book_snapshot_uses_the_window_risk_was_showing(demo_client):
+    """GUA-20261202-21: el snapshot repite la ventana de la vista, no 252 sesiones fijas."""
+    idea_id = _idea(demo_client)
+    shown = demo_client.post(f"/ideas/{idea_id}/risk", json={**BOOK, "source": "risk_tab", "label": "Risk at 504D", "lookback_days": 504})
+    assert shown.status_code == 200, shown.text
+    snapshot = shown.json()["risks"][-1]
+    assert snapshot["lookback_days"] == 504
+    assert snapshot["observations"] > 252, "the window reaches past the old fixed 252 sessions"
+    # Las patas de la propia idea, sin libro adjunto, conservan la ventana por defecto.
+    own = demo_client.post(f"/ideas/{idea_id}/risk", json={}).json()["risks"][-1]
+    assert own["lookback_days"] == 252
+
+
 def test_an_attached_book_matching_the_legs_is_fresh_and_an_empty_body_runs_the_legs(demo_client):
     idea_id = _idea(demo_client, legs=[
         {"entity": {"entity_type": "equity", "label": "Apple", "normalized_id": "AAPL"}, "weight": 1},

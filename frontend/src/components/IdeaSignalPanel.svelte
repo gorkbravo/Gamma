@@ -20,6 +20,9 @@
     importColumns,
     legCost,
     outputKindText,
+    prefillInstrumentMap,
+    withoutHttpStatus,
+    type DeclaredInstrument,
     signalSourceText,
     sourceIdRows,
     trialsTag,
@@ -35,6 +38,7 @@
     loadPickerRuns,
     loadPickerScripts,
     loadPickerSweeps,
+    loadRunInstruments,
     runBlockReason,
     runOptionLabel,
     runPickReason,
@@ -59,6 +63,12 @@
   export let loadScripts: () => Promise<PickerScript[]> = loadPickerScripts;
   export let loadRuns: (scriptId: string) => Promise<PickerRun[]> = loadPickerRuns;
   export let loadSweeps: (scriptId: string) => Promise<PickerSweep[]> = loadPickerSweeps;
+  // GUA-20261202-20: instrumentos del libro de pesos de la ejecución elegida, para prellenar el mapa.
+  export let loadInstruments: (runId: string) => Promise<DeclaredInstrument[] | null> = loadRunInstruments;
+  let declaredInstruments: DeclaredInstrument[] | null = null;
+  let instrumentsRunId = "";
+  let instrumentsLoading = false;
+  let prefilledMap = "";
   let pickerScripts: PickerScript[] = [];
   let pickerRuns: PickerRun[] = [];
   let pickerSweeps: PickerSweep[] = [];
@@ -100,6 +110,36 @@
       pickerError = failure instanceof Error ? failure.message : String(failure);
     } finally {
       if (pickerScriptId === scriptId) pickerRunsLoading = false;
+    }
+  }
+
+  // Solo se lee el informe de una ejecución listada y adjuntable: un id pegado a mano lo valida el backend al
+  // enviar, y así no se lanza una petición por cada tecla.
+  $: chosenRunId = pickerRuns.some((run) => run.run_id === scriptDraft.runId.trim() && runSelectable(run)) ? scriptDraft.runId.trim() : "";
+  $: if (formOpen && formSource === "script" && chosenRunId !== instrumentsRunId) void readInstruments(chosenRunId);
+
+  async function readInstruments(runId: string) {
+    instrumentsRunId = runId;
+    declaredInstruments = null;
+    if (!runId) {
+      instrumentsLoading = false;
+      return;
+    }
+    instrumentsLoading = true;
+    try {
+      const declared = await loadInstruments(runId);
+      if (instrumentsRunId !== runId) return;
+      declaredInstruments = declared;
+      // Se reescribe un mapa vacío o el que Gamma prellenó; lo que el usuario escribió se respeta.
+      if (declared && (!scriptDraft.instrumentMap.trim() || scriptDraft.instrumentMap === prefilledMap)) {
+        prefilledMap = prefillInstrumentMap(declared);
+        scriptDraft = { ...scriptDraft, instrumentMap: prefilledMap };
+      }
+    } catch {
+      // El informe es solo una ayuda: si falla, el formulario funciona como antes y el backend valida al enviar.
+      if (instrumentsRunId === runId) declaredInstruments = null;
+    } finally {
+      if (instrumentsRunId === runId) instrumentsLoading = false;
     }
   }
   let formOpen = false;
@@ -152,7 +192,9 @@
   $: parsed = { ...csvColumns, instrumentColumns: csvColumns.columns.filter((column) => column !== effectiveDate) };
   $: effectiveValue = parsed.instrumentColumns.includes(importDraft.valueColumn) ? importDraft.valueColumn : (parsed.instrumentColumns[0] ?? "");
   $: importBuild = buildImportPayload({ ...importDraft, dateColumn: effectiveDate, valueColumn: effectiveValue });
-  $: scriptBuild = buildScriptPayload(scriptDraft);
+  $: scriptBuild = scriptDraft.outputKind === "weights" && instrumentsLoading
+    ? { payload: null, reason: "Reading the run's instruments…" }
+    : buildScriptPayload(scriptDraft, declaredInstruments);
   // GUA-20261124-11: con el listado delante, una ejecución o un barrido que Gamma rechazaría se explica
   // antes de enviar (la puerta del servidor sigue siendo la autoridad).
   $: pickerReason = formSource !== "script" || !pickerScripts.length
@@ -235,7 +277,7 @@
     </div>
   </div>
 
-  {#if error}<p class="signal-error" role="alert">{error}</p>{/if}
+  {#if error}<p class="signal-error" role="alert">{withoutHttpStatus(error)}</p>{/if}
 
   {#if expanded}
     {#if formOpen}
@@ -374,8 +416,17 @@
           {#if scriptDraft.outputKind === "weights"}
             <label class="field">
               <span>Instrument map, one per line</span>
-              <textarea class="form-control csv-input" rows="2" bind:value={scriptDraft.instrumentMap} placeholder="research:asset = SPY etf" spellcheck="false"></textarea>
+              <textarea
+                class="form-control csv-input"
+                rows={Math.min(6, Math.max(2, declaredInstruments?.length ?? 2))}
+                bind:value={scriptDraft.instrumentMap}
+                placeholder="research:asset = SPY etf"
+                spellcheck="false"
+              ></textarea>
             </label>
+            {#if declaredInstruments?.length}
+              <p class="form-note">One row per instrument in the run's weight book; Gamma filled the symbols it could read from each label. Check them before attaching.</p>
+            {/if}
           {/if}
           <div class="form-row">
             <label class="field grow">

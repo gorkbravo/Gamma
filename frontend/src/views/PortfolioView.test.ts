@@ -56,6 +56,10 @@ describe("PortfolioView", () => {
     expect(body).toContain("2 local snapshots · not flow-adjusted");
     expect(body).toContain("Stored Value Max DD");
     expect(body).not.toContain("Stored Return");
+    // GUA-20261202-18: la tabla (neta, con signo) y Allocation (bruta, absoluta) nombran su base.
+    expect(body).toContain("Net Weight");
+    expect(body).toContain("Largest Net Weight");
+    expect(body).toContain("% of gross");
   });
 
   it("distinguishes a disconnected live provider from an empty account", () => {
@@ -81,6 +85,24 @@ describe("PortfolioView", () => {
     expect(body).toContain("Portfolio snapshot unavailable");
     expect(body).not.toContain("Account has no positions");
     expect(body).toContain("Retry snapshot");
+  });
+
+  it("shows no zero exposure and no 'remains visible' when the only snapshot is a cold failure (GUA-20261202-17)", () => {
+    setRequestStates("unavailable", "empty", "unavailable");
+    const { body } = renderView({
+      snapshot: makeSnapshot({ state: "unavailable", connection_ready: false, positions: [], account_summary: {} }),
+      history: makeHistory({ points: [], state: "empty" }),
+      performance: null,
+      systemStatus: makeSystemStatus({
+        mock_mode: false,
+        connection: { connected: false, status_text: "Trader Workstation is not connected.", action_text: "Connect", action_enabled: true, active_account: null }
+      })
+    });
+
+    expect(body).toContain("Portfolio snapshot unavailable");
+    expect(body).not.toContain("remains visible. Retry");
+    expect(body).not.toContain("Net 0");
+    expect(body).toContain("Snapshot required");
   });
 
   it("shows a connected account-subscription failure with a safe remediation", () => {

@@ -91,6 +91,7 @@ export type PortfolioSnapshotWithMetadata = PortfolioSnapshot & {
   cached_quote_symbols?: string[];
   delayed_quote_count?: number | null;
   delayed_quote_symbols?: string[];
+  close_quote_symbols?: string[];
   available_value_count?: number | null;
   history_store_health?: PortfolioHistoryHealth | null;
 };
@@ -168,7 +169,7 @@ export interface PositionEmptyState {
 }
 
 export interface PositionQuoteStatus {
-  label: "Live" | "Delayed" | "Cached" | "Mock" | "Missing" | "Available" | "Unavailable";
+  label: "Live" | "Last close" | "Delayed" | "Cached" | "Mock" | "Missing" | "Available" | "Unavailable";
   tone: "neutral" | "positive" | "warning" | "negative";
   detail: string;
 }
@@ -228,6 +229,28 @@ export function classifySnapshotStatus(snapshot: PortfolioSnapshot | null): Snap
     return "empty";
   }
   return "ready";
+}
+
+/**
+ * Si el snapshot es uno correcto (GUA-20261202-17). El store conserva el último snapshot bueno cuando llega un
+ * fallo, y solo guarda la respuesta fallida cuando no había ninguno: si el snapshot es fallido, nunca hubo uno bueno.
+ */
+export function isUsableSnapshot(snapshot: PortfolioSnapshot | null): snapshot is PortfolioSnapshot {
+  if (!snapshot) return false;
+  const status = classifySnapshotStatus(snapshot);
+  return status !== "failed" && status !== "unavailable";
+}
+
+/**
+ * GUA-20261202-16: si el histórico cargado no recoge todavía la escritura que hizo el snapshot. El snapshot trae
+ * la salud del almacén tras escribir; si su recuento o su última marca difieren de los del histórico, va por detrás.
+ */
+export function historyBehindSnapshot(history: PortfolioHistoryResponse | null, snapshot: PortfolioSnapshot | null): boolean {
+  const written = (snapshot as PortfolioSnapshotWithMetadata | null)?.history_store_health;
+  if (!written || written.status === "failed" || !(written.point_count > 0)) return false;
+  const loaded = history?.health;
+  if (!loaded) return true;
+  return loaded.point_count !== written.point_count || (loaded.last_timestamp ?? null) !== (written.last_timestamp ?? null);
 }
 
 export function classifyHistoryStatus(history: PortfolioHistoryResponse | null): HistoryUiStatus {
@@ -422,6 +445,14 @@ export function positionQuoteStatus(
       detail: "No usable market quote was returned for this position."
     };
   }
+  // GUA-20261202-15: un cierre anterior no es una marca de esta sesión; se dice antes de llamarlo "Live".
+  if (normalizedSymbolSet(metadata?.close_quote_symbols).has(symbol)) {
+    return {
+      label: "Last close",
+      tone: "warning",
+      detail: "No trade or quote yet this session; the previous session's close is shown."
+    };
+  }
   if (delayed.has(symbol) || normalizeState(metadata?.market_data_mode).includes("delay")) {
     return {
       label: "Delayed",
@@ -442,7 +473,7 @@ export function positionQuoteStatus(
     return {
       label: "Live",
       tone: "positive",
-      detail: "The current snapshot identifies this quote as live."
+      detail: "From the real-time subscription; outside the regular session this is the last trade."
     };
   }
   if (position.market_price != null || position.base_market_value != null) {
@@ -513,8 +544,10 @@ export function derivePortfolioNotices(input: {
     notices.push({
       id: "snapshot-failed",
       tone: "error",
-      title: input.snapshot ? "Snapshot refresh failed" : "Portfolio snapshot unavailable",
-      detail: input.snapshot
+      // GUA-20261202-17: en un arranque en frío el store guarda la propia respuesta fallida; eso no es un
+      // snapshot correcto que "siga visible".
+      title: isUsableSnapshot(input.snapshot) ? "Snapshot refresh failed" : "Portfolio snapshot unavailable",
+      detail: isUsableSnapshot(input.snapshot)
         ? "The last successful snapshot remains visible. Retry when the provider is ready."
         : "No usable snapshot is available. Check connection and account readiness, then retry.",
       action: "refresh_snapshot",
@@ -692,9 +725,15 @@ export function derivePortfolioReadiness(input: {
       {
         label: "TWS Connection",
         value: mockMode ? "Not required" : connected ? "Connected" : "Disconnected",
+        // GUA-20261202-17: bajo "Disconnected" no se muestra un motivo de éxito ("Recent provider requests
+        // succeeded."); solo vale el motivo de un fallo o el estado de la conexión.
         detail: mockMode
           ? "Explicit demo provider"
-          : ibkrHealth?.reason || connection?.status_text || "Connection state unavailable",
+          : connected
+            ? ibkrHealth?.reason || connection?.status_text || "Connection state unavailable"
+            : (ibkrHealth && ibkrHealth.health_status !== "healthy" ? ibkrHealth.reason : "") ||
+              connection?.status_text ||
+              "Not connected to Trader Workstation",
         tone: connected ? "positive" : "negative"
       },
       {

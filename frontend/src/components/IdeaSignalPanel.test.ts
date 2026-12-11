@@ -11,12 +11,17 @@ import {
   importColumns,
   legCost,
   parseInstrumentMap,
+  prefillInstrumentMap,
   sourceIdRows,
+  suggestedMapping,
   trialsTag,
   trialsText,
+  unmappedInstruments,
   validationCostText,
   validationSplitText,
+  withoutHttpStatus,
 } from "../lib/idea-signals";
+import { weightBookInstruments } from "../lib/idea-script-picker";
 import { changedLegBp, legBpDraftError, legBpText } from "../lib/idea-tracking";
 import IdeaSignalPanel from "./IdeaSignalPanel.svelte";
 
@@ -185,6 +190,47 @@ describe("idea signal helpers", () => {
     expect(buildScriptPayload({ ...draft, runId: "r1", sweepId: "s1", trainObservations: "60", testObservations: "30" }).payload?.validation).toEqual({
       sweep_id: "s1", train_observations: 60, test_observations: 30, window: "anchored",
     });
+  });
+
+  it("prefills one map row per declared instrument and names the ones left unmapped (GUA-20261202-20)", () => {
+    const declared = [
+      { instrument_id: "research:aapl", namespace: "research", native_id: "aapl", label: "AAPL" },
+      { instrument_id: "research:msft", namespace: "research", native_id: "msft", label: "MSFT" },
+      { instrument_id: "research:basket", namespace: "research", native_id: "basket", label: "Momentum basket" },
+      { instrument_id: "y:SPY", namespace: "etf", native_id: "SPY", label: "S&P 500 ETF" },
+    ];
+    const text = prefillInstrumentMap(declared);
+    expect(text.split("\n")).toEqual(["research:aapl = AAPL equity", "research:msft = MSFT equity", "research:basket = ", "y:SPY = SPY etf"]);
+    // La fila sin completar no es un error de formato; la nombra la comprobación contra lo declarado.
+    expect(parseInstrumentMap(text).errors).toEqual([]);
+    const draft = { outputKind: "weights" as const, runId: "r1", resultId: "", label: "", instrumentMap: text, sweepId: "", trainObservations: "", testObservations: "", window: "anchored" as const };
+    expect(buildScriptPayload(draft, declared)).toEqual({ payload: null, reason: "Map research:basket (Momentum basket) to a ticker or CoinGecko id" });
+    const completed = buildScriptPayload({ ...draft, instrumentMap: text.replace("research:basket = ", "research:basket = MTUM etf") }, declared);
+    expect(completed.payload?.instruments).toMatchObject({ "research:aapl": { symbol: "AAPL" }, "research:basket": { symbol: "MTUM", entity_type: "etf" } });
+    // Un mapa vacío ya no pasa el formulario cuando la ejecución declara instrumentos que Gamma no resuelve solo.
+    expect(buildScriptPayload({ ...draft, instrumentMap: "" }, declared).reason).toBe(
+      "Map research:aapl (AAPL), research:msft (MSFT) and research:basket (Momentum basket) to a ticker or CoinGecko id",
+    );
+    // Los espacios de nombres que resuelve el backend no necesitan fila, y un retorno no lleva mapa.
+    expect(unmappedInstruments([declared[3]], {})).toEqual([]);
+    expect(buildScriptPayload({ ...draft, outputKind: "returns", instrumentMap: "" }, declared).payload).not.toBeNull();
+    expect(suggestedMapping({ instrument_id: "c:btc", namespace: "coingecko", native_id: "bitcoin", label: "Bitcoin" })).toEqual({ symbol: "bitcoin", entity_type: "crypto" });
+    expect(withoutHttpStatus("422 Unprocessable Entity: Instrument research:aapl needs a ticker")).toBe("Instrument research:aapl needs a ticker");
+    expect(withoutHttpStatus("Network down")).toBe("Network down");
+  });
+
+  it("reads the weight-book instruments from the run's analytics report", () => {
+    const instruments = [
+      { instrument_id: "a", namespace: "research", native_id: "a", label: "AAPL" },
+      { instrument_id: "bench", namespace: "research", native_id: "spy", label: "SPY" },
+    ];
+    const report = {
+      artifacts: [{ valid: true, instruments, results: [{ result: { kind: "weights", instrument_id: "a" } }, { result: { kind: "returns", instrument_id: "bench" } }] }],
+    };
+    expect(weightBookInstruments(report)).toEqual([instruments[0]]);
+    expect(weightBookInstruments({ artifacts: [{ valid: true, instruments, results: [] }] })).toEqual(instruments);
+    expect(weightBookInstruments({ artifacts: [] })).toBeNull();
+    expect(weightBookInstruments({ artifacts: [report.artifacts[0], report.artifacts[0]] })).toBeNull();
   });
 
   it("edits per-leg costs: blank is the class cost and only changes are sent", () => {

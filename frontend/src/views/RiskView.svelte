@@ -257,7 +257,13 @@
   }
   $: sourceView = resolveRiskSourceView({ selected: selectedSource, result });
   // I4c: un libro de investigación de Strategy Lab se adjunta a una idea como snapshot de riesgo.
-  $: riskAttach = riskAttachTarget(strategyLabResearchBook?.composition ?? null, attachToIdea);
+  // GUA-20261202-21: el snapshot repite la ventana y el benchmark que la vista muestra. Si en pantalla hay un
+  // resultado del libro, manda su ventana calculada; el control puede haber cambiado sin recalcular.
+  $: shownBookLookback = sourceView.rendered === "strategy_lab_book" ? result?.metrics?.requested_lookback_days ?? null : null;
+  $: riskAttach = riskAttachTarget(strategyLabResearchBook?.composition ?? null, attachToIdea, {
+    lookbackDays: shownBookLookback ?? lookbackDays,
+    benchmark: benchmarkSymbol,
+  });
   $: computeSnapshot = riskSnapshotFor(selectedSource, snapshot, researchSnapshot, strategyLabResearchBook);
   $: renderSnapshot = riskSnapshotFor(sourceView.rendered, snapshot, researchSnapshot, strategyLabResearchBook);
   $: selectedSourceLabel = riskSourceLabelFor(selectedSource, strategyLabResearchBook);

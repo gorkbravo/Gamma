@@ -28,7 +28,8 @@
     type PortfolioPerformanceWithMetadata,
     type PortfolioSnapshotWithMetadata,
     type PortfolioSortKey,
-    type PortfolioTimeframe
+    type PortfolioTimeframe,
+    isUsableSnapshot
   } from "../lib/view-models/portfolio";
   import {
     loadPortfolioHistoryData,
@@ -106,6 +107,9 @@
   let clearConfirmationOpen = false;
   let actionInProgress: string | null = null;
   let actionFeedback: { tone: "info" | "success" | "error"; message: string } | null = null;
+  // GUA-20261202-17: marca de fallo del snapshot cuando se mostró un éxito; si llega un fallo posterior, el
+  // éxito ya no es el estado actual y se retira (un solo mensaje vigente).
+  let successFailureMark: string | null | undefined = undefined;
 
   const fmt = (value: number | null | undefined, digits = 2) =>
     value == null ? "N/A" : value.toLocaleString("en-US", { maximumFractionDigits: digits });
@@ -185,6 +189,7 @@
         actionFeedback = { tone: "error", message: `${label} did not complete. Open diagnostics for details.` };
       } else {
         actionFeedback = { tone: "success", message: successMessage };
+        successFailureMark = $portfolioSnapshotRequestState.lastFailureAt ?? null;
       }
     } catch {
       actionFeedback = { tone: "error", message: `${label} failed. Open diagnostics for details.` };
@@ -372,6 +377,16 @@
   $: currency = snapshot?.base_currency ?? history?.points.at(-1)?.base_currency ?? "";
   $: historyPoints = history?.points ?? [];
   $: bookDiagnostics = derivePortfolioDiagnostics(snapshot);
+  // GUA-20261202-17: una respuesta fallida en frío no es un snapshot; sus totales no se muestran como ceros.
+  $: snapshotUsable = isUsableSnapshot(snapshot);
+  $: if (
+    actionFeedback?.tone === "success" &&
+    successFailureMark !== undefined &&
+    ($portfolioSnapshotRequestState.lastFailureAt ?? null) !== successFailureMark
+  ) {
+    actionFeedback = null;
+    successFailureMark = undefined;
+  }
   $: sortedPositions = filterAndSortPositions(snapshot?.positions ?? [], {
     search,
     sortKey,
@@ -640,7 +655,7 @@
               {fmt(snapshot?.net_liquidation)} {snapshot?.net_liquidation == null ? "" : currency}
             </strong>
             <small>
-              {snapshot
+              {snapshotUsable && snapshot
                 ? `Snapshot ${timeLabel(snapshotMetadata?.retrieved_at ?? snapshot.timestamp)}`
                 : $portfolioSnapshotRequestState.error ?? "No snapshot loaded"}
             </small>
@@ -666,9 +681,9 @@
           <div class="metric">
             <span>Gross Exposure</span>
             <strong use:flashOnChange={{ value: bookDiagnostics.grossExposure }}>
-              {snapshot ? `${fmt(bookDiagnostics.grossExposure)} ${currency}` : "N/A"}
+              {snapshotUsable ? `${fmt(bookDiagnostics.grossExposure)} ${currency}` : "N/A"}
             </strong>
-            <small>{snapshot ? `Net ${fmt(bookDiagnostics.netExposure)} ${currency}` : "Snapshot required"}</small>
+            <small>{snapshotUsable ? `Net ${fmt(bookDiagnostics.netExposure)} ${currency}` : "Snapshot required"}</small>
           </div>
           <div class="metric">
             <span>Cash Weight</span>
@@ -741,7 +756,7 @@
               <option value="base_market_value">Base Value</option>
               <option value="market_value">Market Value</option>
               <option value="unrealized_pnl">Unrealized P&amp;L</option>
-              <option value="weight">Weight</option>
+              <option value="weight">Net weight</option>
               <option value="market_price">Last</option>
               <option value="quantity">Quantity</option>
               <option value="symbol">Symbol</option>
@@ -772,7 +787,8 @@
                 <th class="num">Mkt Value</th>
                 <th class="num">Base Value</th>
                 <th class="num">FX</th>
-                <th class="num">Weight</th>
+                <!-- GUA-20261202-18: cada panel nombra su base; esta columna es neta y con signo. -->
+                <th class="num" title="Signed base value ÷ net account value (market value + cash). Shorts and cash debts are negative.">Net Weight</th>
                 <th class="num">Unreal. P&amp;L</th>
               </tr>
             </thead>
@@ -916,7 +932,10 @@
       </article>
 
       <article class="panel rail-panel">
-        <div class="rail-head"><h3>Allocation</h3></div>
+        <div class="rail-head">
+          <h3>Allocation</h3>
+          <small class="rail-basis" title="Absolute base value ÷ gross exposure. Shorts and cash debts count by size, so every share is positive.">% of gross</small>
+        </div>
         <AllocationDonut slices={allocationSlices} />
       </article>
 
@@ -928,7 +947,7 @@
             <strong>{bookDiagnostics.largestPosition?.symbol ?? (snapshot ? "Empty account" : "Snapshot unavailable")}</strong>
           </div>
           <div class="row">
-            <span>Largest Weight</span>
+            <span title="Signed base value ÷ net account value (market value + cash). Shorts and cash debts are negative.">Largest Net Weight</span>
             <strong>{bookDiagnostics.largestPosition ? pct(bookDiagnostics.largestPosition.weight) : "No position weights"}</strong>
           </div>
           <div class="row">
@@ -1127,6 +1146,12 @@
     align-items: start;
     padding-bottom: var(--space-2);
     border-bottom: 1px solid var(--divider);
+  }
+
+  .rail-basis {
+    color: var(--text-2);
+    font-size: var(--text-xs);
+    white-space: nowrap;
   }
 
   .source-line {

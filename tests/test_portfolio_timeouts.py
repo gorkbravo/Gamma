@@ -141,3 +141,35 @@ def test_quote_timeout_retains_partial_account_and_position_snapshot():
         "account and position data were retained (TimeoutError)" in warning
         for warning in snapshot.warnings
     )
+
+
+def test_a_real_time_close_quote_is_flagged_as_the_last_close():
+    """GUA-20261202-15: un "close" en tiempo real es el cierre anterior y se avisa; un "last" no."""
+    from src.services.market_data import QuoteSnapshot
+
+    client = IBKRClient("127.0.0.1", 7496, 9912, account=None, mock=True)
+    client.ib.isConnected = lambda: True
+    client._ensure_account_subscription = lambda: []
+    client._snapshot_account_summary = lambda: {"NetLiquidation:USD": "1000"}
+    rows = []
+    for con_id, symbol in ((2001, "LMT"), (2002, "XOM")):
+        position = PositionItem(symbol=symbol, sec_type="STK", currency="USD", quantity=1, avg_cost=1.0,
+                                market_price=None, market_value=None, unrealized_pnl=None)
+        rows.append((position, Contract(conId=con_id, symbol=symbol, secType="STK", exchange="SMART", currency="USD")))
+    client._snapshot_positions = lambda: rows
+
+    class QuotedMarketData:
+        @staticmethod
+        def quote_key(contract):
+            return contract.symbol
+
+        @staticmethod
+        def fetch_snapshot_quotes_batch(*args, **kwargs):
+            del args, kwargs
+            return {"LMT": QuoteSnapshot(480.0, "close", False), "XOM": QuoteSnapshot(110.0, "last", False)}, []
+
+    snapshot = client._fetch_snapshot_impl("USD", FXService(None), market_data=QuotedMarketData(), quote_timeout_seconds=2.0)
+
+    assert [row.market_price for row in snapshot.positions] == [480.0, 110.0]
+    flagged = [warning for warning in snapshot.warnings if warning.startswith("Last close used for")]
+    assert flagged == ["Last close used for LMT; no trade or quote yet this session"]
