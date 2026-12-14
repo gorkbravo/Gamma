@@ -1064,7 +1064,7 @@ This mode should answer:
 
 **Is the current region-specific signal actually local, or part of a broader country divergence?**
 
-Status (2026-12-14): the first five items are in place on branch `claude/country-compare-live` (adapters in `src/services/country_macro_adapters.py`, service in `src/application/macro_country_compare.py`, matrix in `frontend/src/components/MacroCountryCompare.svelte`). Reserves context and the links back into Cross-Asset and Events / Regimes remain open; see the completion snapshot above.
+Status (2026-12-14): the first five items are in place, merged into main as 3dc824c together with Trade Partners V2 (adapters in `src/services/country_macro_adapters.py`, service in `src/application/macro_country_compare.py`, matrix in `frontend/src/components/MacroCountryCompare.svelte`). Reserves context and the links back into Cross-Asset and Events / Regimes remain open; see the completion snapshot above.
 
 #### 7. Macro coherence engine V2
 
