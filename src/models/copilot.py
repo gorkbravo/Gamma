@@ -159,6 +159,10 @@ class MacroCopilotContext:
     timeframe: str = "3M"
     theme: str = "all"
     comparison_region: str | None = None
+    # Selección visible en Country Compare (cesta, base, año WEO, indicador del gráfico) y en
+    # Trade Partners (declarante, número de socios, socio fijado). Solo identidades, sin valores.
+    country_compare: dict[str, Any] | None = None
+    trade_partners: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)

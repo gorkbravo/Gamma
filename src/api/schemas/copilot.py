@@ -69,12 +69,31 @@ from src.models.copilot import (
 )
 
 
+class MacroCountryCompareViewModel(BaseModel):
+    """Selección visible en Macro › Country Compare; el servicio la valida de nuevo."""
+
+    country_ids: list[str] = Field(default_factory=list, max_length=20)
+    base_country_id: str | None = Field(default=None, max_length=8)
+    weo_year: int | None = Field(default=None, ge=1990, le=2100)
+    indicator_id: str | None = Field(default=None, max_length=40)
+
+
+class MacroTradePartnersViewModel(BaseModel):
+    """Selección visible en Macro › Trade Partners; el servicio la valida de nuevo."""
+
+    reporter_id: str = Field(max_length=8)
+    partner_count: int | None = Field(default=None, ge=1, le=40)
+    pinned_partner_code: str | None = Field(default=None, max_length=3)
+
+
 class MacroCopilotContextModel(BaseModel):
     mode: str = "snapshot"
     region: str = "US"
     timeframe: str = "3M"
     theme: str = "all"
     comparison_region: str | None = None
+    country_compare: MacroCountryCompareViewModel | None = None
+    trade_partners: MacroTradePartnersViewModel | None = None
 
     def to_domain(self) -> MacroCopilotContext:
         return MacroCopilotContext(
@@ -83,6 +102,8 @@ class MacroCopilotContextModel(BaseModel):
             timeframe=self.timeframe,
             theme=self.theme,
             comparison_region=self.comparison_region,
+            country_compare=self.country_compare.model_dump() if self.country_compare is not None else None,
+            trade_partners=self.trade_partners.model_dump() if self.trade_partners is not None else None,
         )
 
 

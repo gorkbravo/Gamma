@@ -1,6 +1,8 @@
 import { get } from "svelte/store";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { researchScriptWorkspace } from "./research-script";
+import { rememberCountryCompareSession, resetCountryCompareSession } from "../view-models/country-compare";
+import { rememberTradePartnersSession, resetTradePartnersSession } from "../view-models/trade-partners";
 import type {
   CopilotResearchCardResult,
   CryptoComparison,
@@ -141,7 +143,8 @@ import {
   sharedEquitySelection,
   selectedPredictionMarketId,
   strategyLabResult,
-  systemStatus
+  systemStatus,
+  buildMacroViewSelectionForCopilot
 } from "./app";
 
 describe("app store orchestration", () => {
@@ -2138,6 +2141,61 @@ describe("app store orchestration", () => {
       "resp_macro_2"
     ]);
     expect(get(copilotThreads).macro.latestResponseId).toBe("resp_macro_2");
+  });
+
+  it("sends only the visible Macro view selection to Copilot, outside the thread fingerprint", async () => {
+    // Selección visible de Trade Partners y de Country Compare guardada en la sesión del navegador.
+    rememberTradePartnersSession({ region: "US", reporterId: "USA", partnerCount: 10, pinnedCode: "CHN" });
+    rememberCountryCompareSession({
+      countries: ["US", "CN", "DE"],
+      base: "US",
+      weoYear: 2025,
+      indicatorId: "gdp_growth",
+      sort: { indicatorId: null, direction: "desc" },
+      chartCountries: ["US", "CN"]
+    });
+    try {
+      // En Snapshot no se envía ninguna selección de las vistas entre países.
+      expect(buildMacroViewSelectionForCopilot(get(macroContext))).toEqual({});
+
+      // Trade Partners envía solo su propia selección, nunca la cesta de Country Compare.
+      macroContext.set({ ...get(macroContext), mode: "trade_partners" });
+      expect(buildMacroViewSelectionForCopilot(get(macroContext))).toEqual({
+        trade_partners: { reporter_id: "USA", partner_count: 10, pinned_partner_code: "CHN" }
+      });
+      // La sesión de otra región no se reutiliza.
+      macroContext.set({ ...get(macroContext), region: "EU" });
+      expect(buildMacroViewSelectionForCopilot(get(macroContext))).toEqual({});
+      macroContext.set({ ...get(macroContext), region: "US" });
+
+      const result = makeCopilotResult("macro", "resp_macro_view", "Macro view selection");
+      const fetchMock = vi
+        .fn()
+        .mockImplementationOnce((_url, init) => Promise.resolve(copilotStreamOk(result, init)));
+      vi.stubGlobal("fetch", fetchMock);
+      await loadCopilotResearchCard("macro", "Why did goods trade with China fall?");
+      const body = JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body ?? "{}"));
+      expect(body.context.macro.trade_partners).toEqual({
+        reporter_id: "USA",
+        partner_count: 10,
+        pinned_partner_code: "CHN"
+      });
+      expect(body.context.macro.country_compare).toBeUndefined();
+
+      // Country Compare envía la cesta con la base primero tal como la guarda la vista.
+      macroContext.set({ ...get(macroContext), mode: "country_compare" });
+      expect(buildMacroViewSelectionForCopilot(get(macroContext))).toEqual({
+        country_compare: {
+          country_ids: ["US", "CN", "DE"],
+          base_country_id: "US",
+          weo_year: 2025,
+          indicator_id: "gdp_growth"
+        }
+      });
+    } finally {
+      resetTradePartnersSession();
+      resetCountryCompareSession();
+    }
   });
 
   it("promotes the exact persisted shelf session without synthesizing duplicate turns", async () => {

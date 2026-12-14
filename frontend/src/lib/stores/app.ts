@@ -72,6 +72,8 @@ import {
   type SitrepWorkspaceMeta,
   type SitrepWorkspaceSection
 } from "../view-models/sitrep";
+import { recallCountryCompareSession } from "../view-models/country-compare";
+import { recallTradePartnersSession } from "../view-models/trade-partners";
 import type {
   ActionResponse,
   BaseCurrencyResponse,
@@ -3943,6 +3945,40 @@ function normalizeReasoningEffort(effort: CopilotReasoningEffort | undefined) {
     : undefined;
 }
 
+/** Selección visible de Country Compare o Trade Partners para Copilot: solo identidades (cesta,
+ * base, año WEO e indicador; declarante, número de socios y socio fijado), nunca valores. Solo se
+ * envía la del modo visible. No entra en la huella del hilo: fijar otro socio no reinicia la
+ * conversación, y el turno siguiente ya lleva la selección nueva. */
+export function buildMacroViewSelectionForCopilot(context: MacroContextState): {
+  country_compare?: { country_ids: string[]; base_country_id: string; weo_year: number | null; indicator_id: string };
+  trade_partners?: { reporter_id: string; partner_count: number; pinned_partner_code: string | null };
+} {
+  if (context.mode === "country_compare") {
+    const session = recallCountryCompareSession();
+    if (!session || session.countries.length === 0) return {};
+    return {
+      country_compare: {
+        country_ids: [...session.countries],
+        base_country_id: session.base,
+        weo_year: session.weoYear,
+        indicator_id: session.indicatorId
+      }
+    };
+  }
+  if (context.mode === "trade_partners") {
+    const session = recallTradePartnersSession(context.region);
+    if (!session) return {};
+    return {
+      trade_partners: {
+        reporter_id: session.reporterId,
+        partner_count: session.partnerCount,
+        pinned_partner_code: session.pinnedCode
+      }
+    };
+  }
+  return {};
+}
+
 function buildCopilotContext(domain: CopilotDomain, workspaceMode: WorkspaceMode | null | undefined) {
   switch (domain) {
     case "sitrep":
@@ -4037,7 +4073,8 @@ function buildCopilotContext(domain: CopilotDomain, workspaceMode: WorkspaceMode
           region: get(macroContext).region,
           timeframe: get(macroContext).timeframe,
           theme: get(macroContext).theme,
-          comparison_region: get(macroContext).comparisonRegion
+          comparison_region: get(macroContext).comparisonRegion,
+          ...buildMacroViewSelectionForCopilot(get(macroContext))
         }
       };
     case "commodities":
