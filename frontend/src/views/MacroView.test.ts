@@ -756,7 +756,7 @@ describe("MacroView", () => {
     expect(body).toContain("Scheduled catalysts");
   });
 
-  it("renders trade partner context in the trade partners mode", () => {
+  it("renders the official trade partner network in the trade partners mode", () => {
     macroContext.set({
       mode: "trade_partners" as any,
       region: "US",
@@ -767,101 +767,7 @@ describe("MacroView", () => {
 
     const { body } = render(MacroView, {
       props: {
-        snapshot: makeSnapshot({
-          trade_partners: {
-            region: "US",
-            headline: "US trade partner exposure",
-            summary: "US trade partner context ranks the main bilateral demand and supply links.",
-            partners: [
-              {
-                partner_code: "MX",
-                partner_name: "Mexico",
-                rank: 1,
-                export_value: 410,
-                import_value: 520,
-                total_trade_value: 930,
-                trade_balance: -110,
-                share_of_total: 0.28,
-                export_value_display: "$410bn",
-                import_value_display: "$520bn",
-                total_trade_value_display: "$930bn",
-                trade_balance_display: "-$110bn",
-                share_of_total_display: "28.0%",
-                interpretation: "Mexico is an import-skewed partner at roughly 28.0% of this curated trade set.",
-                source_provider: "census",
-                retrieved_at: null,
-                origin: "macro_service.trade_partners.us",
-                transformation_note: "Curated first-pass trade partner context."
-              },
-              {
-                partner_code: "CA",
-                partner_name: "Canada",
-                rank: 2,
-                export_value: 360,
-                import_value: 430,
-                total_trade_value: 790,
-                trade_balance: -70,
-                share_of_total: 0.24,
-                export_value_display: "$360bn",
-                import_value_display: "$430bn",
-                total_trade_value_display: "$790bn",
-                trade_balance_display: "-$70bn",
-                share_of_total_display: "24.0%",
-                interpretation: "Canada is an import-skewed partner at roughly 24.0% of this curated trade set.",
-                source_provider: "census",
-                retrieved_at: null,
-                origin: "macro_service.trade_partners.us",
-                transformation_note: "Curated first-pass trade partner context."
-              },
-              {
-                partner_code: "CN",
-                partner_name: "China",
-                rank: 3,
-                export_value: 150,
-                import_value: 540,
-                total_trade_value: 690,
-                trade_balance: -390,
-                share_of_total: 0.21,
-                export_value_display: "$150bn",
-                import_value_display: "$540bn",
-                total_trade_value_display: "$690bn",
-                trade_balance_display: "-$390bn",
-                share_of_total_display: "21.0%",
-                interpretation: "China is an import-skewed partner at roughly 21.0% of this curated trade set.",
-                source_provider: "census",
-                retrieved_at: null,
-                origin: "macro_service.trade_partners.us",
-                transformation_note: "Curated first-pass trade partner context."
-              },
-              {
-                partner_code: "EU",
-                partner_name: "European Union",
-                rank: 4,
-                export_value: 420,
-                import_value: 610,
-                total_trade_value: 1030,
-                trade_balance: -190,
-                share_of_total: 0.27,
-                export_value_display: "$420bn",
-                import_value_display: "$610bn",
-                total_trade_value_display: "$1030bn",
-                trade_balance_display: "-$190bn",
-                share_of_total_display: "27.0%",
-                interpretation: "European Union is an import-skewed partner at roughly 27.0% of this curated trade set.",
-                source_provider: "gamma",
-                retrieved_at: null,
-                origin: "macro_service.trade_partners.us",
-                transformation_note: "Curated first-pass trade partner context."
-              }
-            ],
-            caveats: ["BEA/Census live trade adapters are not wired yet."],
-            research_focus: "Compare partner concentration against FX and inflation shocks.",
-            source_provider: "gamma",
-            retrieved_at: null,
-            origin: "macro_service.trade_partners.us",
-            transformation_note: "Trade partner summary scaffold."
-          }
-        } as any),
+        snapshot: makeSnapshot(),
         divergences: makeDivergences(),
         events: makeEvents(),
         histories: {},
@@ -871,21 +777,13 @@ describe("MacroView", () => {
       }
     });
 
+    // El modo pide su propia red (FMI IMTS); el snapshot ya no trae filas fijas.
     expect(body).toContain("Trade Partners");
-    expect(body).toContain("Trade Viz");
-    expect(body).toContain("🇲🇽");
-    expect(body).toContain("🇨🇦");
-    expect(body).toContain("🇨🇳");
-    expect(body).toContain("🇪🇺");
-    expect(body).toContain("Exports");
-    expect(body).toContain("Imports");
-    expect(body).toContain("Mexico");
-    expect(body).toContain("European Union");
-    expect(body).toContain("Trade Balance");
-    expect(body).toContain("Compare partner concentration against FX and inflation shocks.");
+    expect(body).toContain("Loading official trade flows…");
+    expect(body).toContain("Goods trade network");
   });
 
-  it("renders country comparison context in the country compare mode", () => {
+  it("renders the official country compare workspace in the country compare mode", () => {
     macroContext.set({
       mode: "country_compare" as any,
       region: "EU",
@@ -896,42 +794,7 @@ describe("MacroView", () => {
 
     const { body } = render(MacroView, {
       props: {
-        snapshot: makeSnapshot({
-          region: "EU",
-          comparison_region: "US",
-          country_compare: {
-            base_region: "EU",
-            comparison_region: "US",
-            headline: "EU versus US macro comparison",
-            summary: "EU is compared with US across growth, inflation, labor, policy, and external-balance proxies.",
-            rows: [
-              {
-                metric_id: "real_gdp_growth",
-                label: "Real GDP growth",
-                base_region: "EU",
-                comparison_region: "US",
-                base_value: 1.1,
-                comparison_value: 2.4,
-                gap_value: -1.3,
-                unit: "pct",
-                base_value_display: "1.10%",
-                comparison_value_display: "2.40%",
-                gap_display: "-1.30 pp",
-                interpretation: "EU real gdp growth sits below US by -1.30 pp.",
-                source_provider: "imf",
-                retrieved_at: null,
-                origin: "macro_service.country_compare.eu_vs_us",
-                transformation_note: "Curated first-pass country comparison row."
-              }
-            ],
-            caveats: ["Country comparison uses curated normalized placeholders in this pass."],
-            research_focus: "Start with gaps that disagree with market pricing.",
-            source_provider: "gamma",
-            retrieved_at: null,
-            origin: "macro_service.country_compare.eu_vs_us",
-            transformation_note: "Country comparison scaffold."
-          }
-        } as any),
+        snapshot: makeSnapshot({ region: "EU", comparison_region: "US" } as any),
         divergences: makeDivergences(),
         events: makeEvents(),
         histories: {},
@@ -941,10 +804,9 @@ describe("MacroView", () => {
       }
     });
 
+    // La matriz se pide al montar (POST /macro/country-compare); en el servidor solo se ve el estado inicial.
     expect(body).toContain("Country Compare");
-    expect(body).toContain("EU versus US macro comparison");
-    expect(body).toContain("Real GDP growth");
-    expect(body).toContain("Start with gaps that disagree with market pricing.");
+    expect(body).toContain("Loading official country series…");
   });
 });
 

@@ -3,11 +3,15 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query, Request
 
 from src.api.schemas.macro import (
+    MacroCountryCompareMatrixModel,
+    MacroCountryCompareRequestModel,
+    MacroCountryHistoryModel,
     MacroDivergenceListResponseModel,
     MacroEventsResponseModel,
     MacroSeriesHistoryResponseModel,
     MacroSnapshotRequestModel,
     MacroSnapshotResponseModel,
+    MacroTradeNetworkModel,
 )
 
 
@@ -89,3 +93,55 @@ def macro_events(
     runtime = request.app.state.runtime
     result = runtime.macro_service.get_events_result(region=region, force_refresh=force_refresh)
     return MacroEventsResponseModel.from_domain(region=region, rows=result.events, warnings=result.warnings)
+
+
+@router.get("/macro/trade-partners", response_model=MacroTradeNetworkModel)
+def macro_trade_partners(
+    request: Request,
+    reporter: str = Query(default="US", min_length=1, max_length=8, pattern=r"^[A-Za-z]+$"),
+    partners: int = Query(default=20, ge=1, le=40),
+    force_refresh: bool = Query(default=False),
+) -> MacroTradeNetworkModel:
+    """Red de comercio de bienes de una economía (FMI IMTS) con espejo y contexto macro."""
+
+    runtime = request.app.state.runtime
+    network = runtime.macro_service.get_trade_network(
+        reporter.upper(),
+        partner_limit=partners,
+        force_refresh=force_refresh,
+    )
+    if network is None:
+        raise HTTPException(status_code=503, detail="Official trade series are not configured in this backend.")
+    return MacroTradeNetworkModel.from_domain(network)
+
+
+@router.post("/macro/country-compare", response_model=MacroCountryCompareMatrixModel)
+def macro_country_compare(payload: MacroCountryCompareRequestModel, request: Request) -> MacroCountryCompareMatrixModel:
+    runtime = request.app.state.runtime
+    matrix = runtime.macro_service.get_country_compare_matrix(payload.to_domain())
+    if matrix is None:
+        raise HTTPException(status_code=503, detail="Official country series are not configured in this backend.")
+    return MacroCountryCompareMatrixModel.from_domain(matrix)
+
+
+@router.get("/macro/country-compare/history", response_model=MacroCountryHistoryModel)
+def macro_country_compare_history(
+    request: Request,
+    indicator_id: str = Query(..., min_length=1, max_length=40),
+    countries: str = Query(default="", max_length=200),
+    years: int = Query(default=6, ge=1, le=30),
+    force_refresh: bool = Query(default=False),
+) -> MacroCountryHistoryModel:
+    runtime = request.app.state.runtime
+    if runtime.macro_service.country_compare_service is None:
+        raise HTTPException(status_code=503, detail="Official country series are not configured in this backend.")
+    country_ids = [item.strip().upper() for item in countries.split(",") if item.strip()]
+    history = runtime.macro_service.get_country_compare_history(
+        indicator_id,
+        country_ids,
+        force_refresh=force_refresh,
+        years=years,
+    )
+    if history is None:
+        raise HTTPException(status_code=404, detail=f"Unknown country-compare indicator: {indicator_id}")
+    return MacroCountryHistoryModel.from_domain(history)

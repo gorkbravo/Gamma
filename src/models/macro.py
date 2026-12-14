@@ -382,6 +382,10 @@ class MacroCountryCompareRow:
     retrieved_at: datetime | None = None
     origin: str = ""
     transformation_note: str | None = None
+    # Periodo de referencia de cada lado ("2026-11", "2026-Q3", "2025"): dos lecturas
+    # "últimas" pueden no ser del mismo mes.
+    base_period: str | None = None
+    comparison_period: str | None = None
 
 
 @dataclass(frozen=True)
@@ -433,6 +437,273 @@ class MacroSnapshotFocusItem:
     mode_target: str
     target_theme: str | None = None
     signal_label: str | None = None
+    source_provider: str = ""
+    retrieved_at: datetime | None = None
+    origin: str = ""
+    transformation_note: str | None = None
+
+
+# ── Country Compare V2: matriz de países con fuentes oficiales ──────────────
+
+
+@dataclass(frozen=True)
+class MacroCountryProfile:
+    country_id: str
+    label: str
+    group: str
+    currency: str | None = None
+    central_bank: str | None = None
+    is_aggregate: bool = False
+    # Códigos de cada proveedor; None cuando la fuente no cubre la economía.
+    imf_code: str | None = None
+    oecd_code: str | None = None
+    bis_code: str | None = None
+    eurostat_code: str | None = None
+    euro_member: bool = False
+
+
+@dataclass(frozen=True)
+class MacroCountryIndicator:
+    indicator_id: str
+    label: str
+    short_label: str
+    block: str  # "latest" (últimas lecturas) o "weo" (mismo año del WEO para todos)
+    category: str
+    unit: str  # "pct" o "pct_gdp"
+    decimals: int
+    frequency_label: str
+    source_provider: str
+    dataset: str
+    description: str
+    methodology: str
+    vintage: str | None = None
+    reference_period: str | None = None
+    is_projection: bool = False
+    derived: bool = False
+
+
+@dataclass(frozen=True)
+class MacroCountryCompareCell:
+    country_id: str
+    indicator_id: str
+    value: float | None
+    display: str
+    period: str | None = None
+    period_end: datetime | None = None
+    frequency: str | None = None
+    # ok | estimate | provisional | projection | lagging | not_covered | unavailable
+    status: str = "ok"
+    status_note: str | None = None
+    flags: list[str] = field(default_factory=list)
+    in_stats: bool = False
+    percentile: float | None = None
+    rank: int | None = None
+    gap_to_base: float | None = None
+    gap_display: str | None = None
+    source_provider: str = ""
+    retrieved_at: datetime | None = None
+    origin: str = ""
+    transformation_note: str | None = None
+
+
+@dataclass(frozen=True)
+class MacroCountryIndicatorStats:
+    indicator_id: str
+    count: int
+    median: float | None = None
+    minimum: float | None = None
+    maximum: float | None = None
+    highest_country_id: str | None = None
+    lowest_country_id: str | None = None
+    base_value: float | None = None
+    base_rank: int | None = None
+    base_gap_to_median: float | None = None
+    base_zscore: float | None = None
+    latest_period: str | None = None
+    excluded_country_ids: list[str] = field(default_factory=list)
+    summary: str = ""
+
+
+@dataclass(frozen=True)
+class MacroCountryProviderStatus:
+    provider: str
+    label: str
+    dataset: str
+    freshness: str
+    retrieved_at: datetime | None = None
+    vintage: str | None = None
+    url: str | None = None
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class MacroCountryCompareMatrix:
+    base_country_id: str
+    country_ids: list[str]
+    countries: list[MacroCountryProfile]
+    available_countries: list[MacroCountryProfile]
+    presets: dict[str, list[str]]
+    indicators: list[MacroCountryIndicator]
+    cells: list[MacroCountryCompareCell]
+    stats: list[MacroCountryIndicatorStats]
+    providers: list[MacroCountryProviderStatus]
+    weo_year: int | None = None
+    weo_year_options: list[int] = field(default_factory=list)
+    weo_vintage: str | None = None
+    warnings: list[str] = field(default_factory=list)
+    caveats: list[str] = field(default_factory=list)
+    methodology: list[str] = field(default_factory=list)
+    source_provider: str = ""
+    retrieved_at: datetime | None = None
+    origin: str = ""
+    transformation_note: str | None = None
+
+
+@dataclass(frozen=True)
+class MacroCountryHistoryPoint:
+    period: str
+    timestamp: datetime
+    value: float
+    is_projection: bool = False
+    status: str | None = None
+
+
+@dataclass(frozen=True)
+class MacroCountryHistorySeries:
+    country_id: str
+    label: str
+    frequency: str | None
+    points: list[MacroCountryHistoryPoint] = field(default_factory=list)
+    source_provider: str = ""
+    origin: str = ""
+    note: str | None = None
+
+
+@dataclass(frozen=True)
+class MacroCountryHistory:
+    indicator_id: str
+    label: str
+    unit: str
+    series: list[MacroCountryHistorySeries] = field(default_factory=list)
+    vintage: str | None = None
+    warnings: list[str] = field(default_factory=list)
+    source_provider: str = ""
+    retrieved_at: datetime | None = None
+    origin: str = ""
+    transformation_note: str | None = None
+
+
+# ── Macro › Trade Partners V2 ────────────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class MacroTradeReporter:
+    reporter_id: str
+    label: str
+    imts_code: str
+    # Clave de la bandera en el frontend: ISO 3166 alfa-2, "EU" o "WORLD".
+    flag_code: str
+    is_aggregate: bool = False
+    country_compare_id: str | None = None
+
+
+@dataclass(frozen=True)
+class MacroTradeMonth:
+    period: str
+    exports: float | None  # miles de millones de USD
+    imports: float | None
+
+
+@dataclass(frozen=True)
+class MacroTradeContextItem:
+    """Una lectura de Country Compare sobre el socio (tipo oficial, IPC, PIB…)."""
+
+    indicator_id: str
+    label: str
+    value: float | None
+    display: str
+    period: str | None = None
+    status: str = "ok"
+    note: str | None = None
+    source_provider: str = ""
+
+
+@dataclass(frozen=True)
+class MacroTradeMirror:
+    """La misma relación según la declare el socio (12 meses, miles de millones de USD).
+
+    `imports_gap`: exportaciones declaradas por el socio frente a las importaciones de la
+    declarante, menos 1. `exports_gap`: importaciones del socio frente a las exportaciones de
+    la declarante, menos 1.
+    """
+
+    partner_reported_exports: float | None
+    partner_reported_imports: float | None
+    imports_gap: float | None = None
+    exports_gap: float | None = None
+    note: str | None = None
+
+
+@dataclass(frozen=True)
+class MacroTradePartnerLink:
+    partner_code: str  # ISO 3166 alfa-3, como en el FMI
+    flag_code: str | None  # ISO 3166 alfa-2
+    partner_name: str
+    rank: int
+    exports: float | None
+    imports: float | None
+    total: float | None
+    balance: float | None
+    share_of_total: float | None
+    exports_yoy: float | None = None
+    imports_yoy: float | None = None
+    total_yoy: float | None = None
+    share_of_gdp: float | None = None
+    months_covered: int = 0
+    history: list[MacroTradeMonth] = field(default_factory=list)
+    mirror: MacroTradeMirror | None = None
+    context: list[MacroTradeContextItem] = field(default_factory=list)
+    country_compare_id: str | None = None
+    source_provider: str = ""
+    retrieved_at: datetime | None = None
+    origin: str = ""
+    transformation_note: str | None = None
+
+
+@dataclass(frozen=True)
+class MacroTradeTotals:
+    exports: float | None = None
+    imports: float | None = None
+    total: float | None = None
+    balance: float | None = None
+    exports_yoy: float | None = None
+    imports_yoy: float | None = None
+    total_yoy: float | None = None
+    gdp_usd_bn: float | None = None
+    gdp_year: int | None = None
+    gdp_status: str | None = None
+    trade_to_gdp: float | None = None
+    partner_count: int = 0
+    top5_share: float | None = None
+    hhi: float | None = None
+    rest_exports: float | None = None
+    rest_imports: float | None = None
+    history: list[MacroTradeMonth] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class MacroTradeNetwork:
+    reporter: MacroTradeReporter
+    reporters: list[MacroTradeReporter]
+    window_start: str | None
+    window_end: str | None
+    window_label: str
+    totals: MacroTradeTotals
+    partners: list[MacroTradePartnerLink] = field(default_factory=list)
+    providers: list[MacroCountryProviderStatus] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+    caveats: list[str] = field(default_factory=list)
+    methodology: list[str] = field(default_factory=list)
     source_provider: str = ""
     retrieved_at: datetime | None = None
     origin: str = ""

@@ -30,6 +30,8 @@ from src.application.idea_signals import IdeaSignalService
 from src.application.idea_tracking import IdeaTrackingService, ProviderTrackingPrices
 from src.application.iv_service import IVService
 from src.services.iv_snapshot_store import IVSnapshotStore
+from src.application.macro_country_compare import CountryCompareService
+from src.application.macro_trade_partners import TradePartnerService
 from src.application.macro_service import MacroService
 from src.application.maritime_service import MaritimeService
 from src.application.news_service import NewsService
@@ -73,6 +75,13 @@ from src.services.crypto_adapters import CoinGeckoAdapter, GeckoTerminalAdapter
 from src.services.fundamentals_adapters import IbkrValuationAdapter, SecFundamentalsAdapter
 from src.services.fundamentals_store import FundamentalsResearchStore
 from src.services.fred import FredClient
+from src.services.country_macro_adapters import (
+    BISPolicyRateAdapter,
+    EurostatHicpAdapter,
+    IMFTradeAdapter,
+    IMFWeoAdapter,
+    OECDSdmxAdapter,
+)
 from src.services.macro_adapters import (
     CensusTradePartnerAdapter,
     DBnomicsMacroAdapter,
@@ -445,6 +454,23 @@ def build_runtime(
     sec_fundamentals_adapter = SecFundamentalsAdapter(
         cache, identity=sec_identity_tuple(startup_settings.preferences)
     )
+    # Country Compare y Trade Partners: series oficiales públicas (FMI, OCDE, BIS, Eurostat), sin
+    # clave y también en modo demo, igual que FRED: no hay datos de muestra que las sustituyan.
+    # Comparten el adaptador del WEO para no descargar dos veces el mismo indicador.
+    imf_weo_adapter = trace_provider(IMFWeoAdapter(cache), provider_usage, endpoint_prefix="macro", provider_id="imf")
+    country_compare_service = CountryCompareService(
+        imf_adapter=imf_weo_adapter,
+        oecd_adapter=trace_provider(OECDSdmxAdapter(cache), provider_usage, endpoint_prefix="macro", provider_id="oecd"),
+        bis_adapter=trace_provider(BISPolicyRateAdapter(cache), provider_usage, endpoint_prefix="macro", provider_id="bis"),
+        eurostat_adapter=trace_provider(
+            EurostatHicpAdapter(cache), provider_usage, endpoint_prefix="macro", provider_id="eurostat"
+        ),
+    )
+    trade_partner_service = TradePartnerService(
+        trade_adapter=trace_provider(IMFTradeAdapter(cache), provider_usage, endpoint_prefix="macro", provider_id="imf"),
+        weo_adapter=imf_weo_adapter,
+        country_compare_service=country_compare_service,
+    )
     macro_service = MacroService(
         fred_adapter=trace_provider(
             FredMacroAdapter(cache), provider_usage, endpoint_prefix="macro", provider_id="fred"
@@ -471,6 +497,8 @@ def build_runtime(
             provider_id="census",
         ),
         prediction_market_service=prediction_market_service,
+        country_compare_service=country_compare_service,
+        trade_partner_service=trade_partner_service,
     )
     commodities_service = CommoditiesService(
         # Las capturas mock y live comparten directorio pero nunca se mezclan: cada registro lleva su modo.

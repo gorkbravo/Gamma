@@ -333,7 +333,7 @@ def _drain_blocked_attempts() -> list[str]:
 # ---------------------------------------------------------------------------
 
 # En modo mock solo se simulan IBKR y el histórico de cotizaciones; Macro (FRED,
-# Tesoro, calendarios de Fed/BLS/BEA, DBnomics, Census), EIA, cripto, mercados de
+# Tesoro, calendarios de Fed/BLS/BEA, DBnomics, Census, FMI/OCDE/BIS/Eurostat), EIA, cripto, mercados de
 # predicción, RSS, SEC y el resumen de fundamentales usan adaptadores reales que
 # descargan con urllib. En tests esos adaptadores fallan al instante como en una
 # caída del proveedor: el resultado es determinista y no depende de la red, de las
@@ -343,6 +343,7 @@ def _drain_blocked_attempts() -> list[str]:
 _OFFLINE_URLOPEN_MODULES = (
     "src.application.fundamentals_service",
     "src.services.commodities_adapters",
+    "src.services.country_macro_adapters",
     "src.services.crypto_adapters",
     "src.services.fred",
     "src.services.fundamentals_adapters",
