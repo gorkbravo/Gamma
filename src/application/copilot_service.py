@@ -34,6 +34,7 @@ from src.application.copilot_model_policy import (
     CopilotModelPolicy,
 )
 from src.application import copilot_ideas
+from src.application import copilot_macro_country_tools
 from src.application.copilot_confirmation_service import CopilotConfirmationService
 from src.application.copilot_run_recovery import CopilotRunRecovery
 from src.application.copilot_context_contracts import (
@@ -2023,6 +2024,9 @@ class CopilotService:
         # I5: herramientas de Ideas (dos de lectura y un borrador que el usuario acepta) y su acción de aplicar.
         for definition in copilot_ideas.tool_definitions(self, _CopilotToolDefinition, tuple(self._context_builders)):
             self._tools[definition.name] = definition
+        # Macro › Country Compare y Trade Partners: dos lecturas oficiales entre países (2026-12-14).
+        for definition in copilot_macro_country_tools.tool_definitions(self, _CopilotToolDefinition):
+            self._tools[definition.name] = definition
         self._mutation_action_definitions = [
             *self._mutation_action_definitions,
             copilot_ideas.propose_action_definition(),
@@ -3204,6 +3208,9 @@ class CopilotService:
             # no nombra un emisor, y buscarlo en la SEC ofrecía emisores llamados "Idea"
             # (GUA-20261124-9, ejecución en vivo del 2026-11-24).
             or self._prompt_refers_to_open_idea(prompt, request)
+            # "US–China goods trade" nombra economías, no emisores: la búsqueda SEC ofrecía
+            # emisores llamados "China..." para una pregunta de comercio exterior.
+            or copilot_macro_country_tools.prompt_requests_cross_country_research(prompt)
             or self._working_evidence_intent(prompt)
             or self._prompt_requests_prediction_comparison(prompt)
             or self._prompt_requests_research_basket(prompt)
@@ -3351,8 +3358,18 @@ class CopilotService:
                     confidence=resolved.confidence,
                 ),
             )
+        if copilot_macro_country_tools.prompt_requests_cross_country_research(prompt):
+            # En una pregunta entre países, "US", "EU" o "UK" en mayúsculas son economías, no
+            # tickers: el detector heurístico los tomaba como emisores y el plan pasaba a empresa.
+            target_entities = [
+                entity for entity in target_entities
+                if not (entity.kind == "ticker"
+                        and str(entity.id).upper() in copilot_macro_country_tools.COUNTRY_CODE_TOKENS
+                        and (entity_resolution is None or entity_resolution.resolved is None
+                             or entity_resolution.resolved.id != entity.id))
+            ]
         depth_profile = self._infer_depth_profile(normalized_prompt)
-        intent = self._infer_plan_intent(normalized_prompt, target_entities, request.context)
+        intent = self._infer_plan_intent(normalized_prompt, target_entities, request.context, raw_prompt=prompt)
         domain_plan = self._build_domain_plan(
             intent=intent,
             prompt=normalized_prompt,
@@ -7703,6 +7720,10 @@ class CopilotService:
     ) -> dict[str, Any] | None:
         if tool_name in {"run_macro_series_analysis", "run_crypto_token_analysis", "read_working_analysis"}:
             return self._working_evidence_arguments(tool_name, str(context.tool_state.get("prompt") or ""))
+        if tool_name in copilot_macro_country_tools.CROSS_COUNTRY_TOOLS:
+            visible = context.summary_data.get("visible_view") if isinstance(context.summary_data, dict) else None
+            return copilot_macro_country_tools.default_arguments(
+                tool_name, str(context.tool_state.get("prompt") or ""), visible if isinstance(visible, dict) else None)
         if tool_name == "get_macro_series_history_summary":
             for card in context.summary_data.get("snapshot_cards", []) or []:
                 for metric in card.get("metrics", []) if isinstance(card, dict) else []:
@@ -8602,6 +8623,8 @@ class CopilotService:
         prompt: str,
         entities: list[CopilotResearchPlanEntity],
         context: CopilotRequestContext,
+        *,
+        raw_prompt: str | None = None,
     ) -> str:
         has_ticker = any(entity.kind == "ticker" for entity in entities)
         has_rate_context = bool(
@@ -8633,6 +8656,11 @@ class CopilotService:
             return "single_company_event_research"
         if has_ticker:
             return "single_company_research"
+        # Comercio de bienes entre economías o una comparación entre países: datos oficiales de
+        # Trade Partners y Country Compare, antes que el marco de eventos de tipos e inflación.
+        # Texto original: los códigos de país ("US", "UK") solo cuentan en mayúsculas.
+        if copilot_macro_country_tools.prompt_requests_cross_country_research(raw_prompt or prompt):
+            return "macro_cross_country_research"
         if has_rate_context:
             return "macro_event_research"
         if context.current_tab and context.current_tab not in {"copilot", "synthesis"}:
@@ -8664,6 +8692,11 @@ class CopilotService:
                 return
             seen.add(domain)
             tools = self._default_plan_tools(domain) if planned_tools is None else planned_tools
+            if domain == "macro" and planned_tools is None:
+                # Las herramientas de Country Compare y Trade Partners solo entran cuando la petición
+                # (o la vista visible a la que se refiere) las pide; no amplían cualquier plan Macro.
+                tools = [*tools, *copilot_macro_country_tools.planned_cross_country_tools(
+                    str(request.prompt or prompt), self._macro_mode_for_plan(request))]
             provider_calls = self._estimated_provider_calls(domain, tools)
             domain_plan.append(
                 CopilotResearchPlanDomain(
@@ -8786,6 +8819,23 @@ class CopilotService:
             add("iv", "deep", "Options term structure and implied move context are central to event-risk framing.")
             add("equity_research", "medium", "Benchmark and peer-relative behavior help separate company-specific movement from macro beta.")
             add("external_context", "medium", "Recent news, calendar, estimates, and filings should be fetched only through approved read-only providers.")
+        elif intent == "macro_cross_country_research":
+            add(
+                "macro",
+                "deep",
+                "Official cross-country data (IMF IMTS goods trade; IMF WEO, OECD, BIS and Eurostat indicators) answers "
+                "what changed between the named economies.",
+                planned_tools=copilot_macro_country_tools.planned_cross_country_tools(
+                    str(request.prompt or prompt), self._macro_mode_for_plan(request)),
+                required_context=["economies"],
+            )
+            if copilot_macro_country_tools.prompt_asks_for_causes(prompt):
+                add(
+                    "external_context",
+                    "light",
+                    "The official data shows what changed, not why; dated news items can show policy events such as "
+                    "tariffs, labelled separately from the data.",
+                )
         elif intent == "macro_event_research":
             add("macro", "deep", "Official macro series, rates, policy, and event context are first-order for CPI/Fed research.")
             add(
@@ -8850,6 +8900,23 @@ class CopilotService:
                 for item in domain_plan
             ]
         return domain_plan
+
+    @staticmethod
+    def _macro_mode_for_plan(request: CopilotResearchCardRequest) -> str | None:
+        """Modo visible de Macro: el del ámbito de síntesis Macro o, si no hay, el de la petición."""
+
+        contexts: list[CopilotRequestContext] = []
+        if request.synthesis is not None:
+            contexts.extend(
+                scope.context for scope in request.synthesis.included_scopes
+                if str(scope.domain or "").strip() == "macro" and scope.context is not None
+            )
+        contexts.append(request.context)
+        for context in contexts:
+            macro = getattr(context, "macro", None)
+            if macro is not None:
+                return str(getattr(macro, "mode", "") or "") or None
+        return None
 
     @staticmethod
     def _prompt_refers_to_open_idea(prompt: str, request: CopilotResearchCardRequest) -> bool:
@@ -10402,6 +10469,8 @@ class CopilotService:
 
     def _build_macro_context(self, request: CopilotResearchCardRequest) -> CopilotContextBundle:
         macro = request.context.macro or MacroCopilotContext()
+        # Selección visible de Country Compare o Trade Partners (solo identidades, sin valores).
+        visible_view = copilot_macro_country_tools.sanitized_view(macro)
         snapshot_request = MacroSnapshotRequest(
             region=macro.region,
             timeframe=macro.timeframe,
@@ -10430,7 +10499,9 @@ class CopilotService:
                     "rates_policy": None,
                     "upcoming_events": [],
                     "warnings": [warning],
+                    **({"visible_view": visible_view} if visible_view else {}),
                 },
+                tool_state={"prompt": request.prompt},
                 sources=[
                     CopilotSourceRef(
                         source_id="macro.degraded",
@@ -10484,6 +10555,8 @@ class CopilotService:
             ],
             "warnings": snapshot.warnings,
         }
+        if visible_view:
+            summary_data["visible_view"] = visible_view
         sources = [
             CopilotSourceRef(
                 source_id="macro.snapshot",
@@ -10517,6 +10590,7 @@ class CopilotService:
             domain="macro",
             current_tab=request.context.current_tab or "macro",
             summary_data=summary_data,
+            tool_state={"prompt": request.prompt},
             sources=sources,
             warnings=list(snapshot.warnings),
         )

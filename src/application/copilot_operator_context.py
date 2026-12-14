@@ -16,6 +16,11 @@ from enum import Enum
 from typing import Any
 
 from src.application.copilot_context_helpers import _validate_workbench_symbols, resolve_iv_surface
+from src.application.copilot_macro_country_tools import (
+    COUNTRY_COMPARE_TOOL,
+    GOODS_NETWORK_TOOL,
+    sanitized_view,
+)
 from src.models.copilot import CopilotOperatorPlan, CopilotRequestContext, CopilotResearchCardRequest
 
 
@@ -55,6 +60,9 @@ def operator_attached_context(
         ("run_crypto_token_analysis", "crypto", _attached_crypto),
         ("run_prediction_market_comparison", "prediction_markets", _attached_prediction_market),
         ("run_macro_series_analysis", "macro_view", _attached_macro_view),
+        # Macro › Country Compare y Trade Partners: la cesta o la red visibles, sin valores.
+        (COUNTRY_COMPARE_TOOL, "country_compare_view", _attached_country_compare_view),
+        (GOODS_NETWORK_TOOL, "goods_partner_view", _attached_goods_partner_view),
         ("draft_options_strategy", "options", _attached_options),
         ("run_strategy_lab_portfolio_backtest", "strategy_lab_composition", _attached_composition),
         ("run_research_basket_analysis", "research_scope", _attached_research_scope),
@@ -188,6 +196,41 @@ def _attached_macro_view(request: CopilotResearchCardRequest) -> dict[str, Any] 
     return {
         **view,
         "usage": "Region and timeframe visible in Macro. Use them only when the task refers to the current or active view.",
+    }
+
+
+def _visible_macro_selection(request: CopilotResearchCardRequest, key: str) -> dict[str, Any] | None:
+    context = _domain_context(request, "macro")
+    macro = context.macro if context is not None else None
+    view = sanitized_view(macro) if macro is not None else None
+    selection = view.get(key) if isinstance(view, dict) else None
+    return dict(selection) if isinstance(selection, dict) and selection else None
+
+
+def _attached_country_compare_view(request: CopilotResearchCardRequest) -> dict[str, Any] | None:
+    selection = _visible_macro_selection(request, "country_compare")
+    if selection is None:
+        return None
+    return {
+        **selection,
+        "usage": (
+            "Basket, base, WEO year and chart indicator visible in Macro › Country Compare. Use them only when the "
+            "task refers to the current view, basket or these countries; the first country_id is the base."
+        ),
+    }
+
+
+def _attached_goods_partner_view(request: CopilotResearchCardRequest) -> dict[str, Any] | None:
+    selection = _visible_macro_selection(request, "trade_partners")
+    if selection is None:
+        return None
+    return {
+        **selection,
+        "usage": (
+            "Reporter, partner count and pinned partner visible in Macro › Trade Partners. Use them only when the "
+            "task refers to the current view, network or relationship; pass pinned_partner_code as partner_code "
+            "for this relationship."
+        ),
     }
 
 
