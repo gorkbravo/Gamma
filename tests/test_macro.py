@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from src.api.main import create_app
 from src.application.macro_service import MacroService, MacroSnapshotRequest
 from src.application.runtime import build_runtime
-from src.models.macro import MacroEventRecord, MacroLinkedPredictionMarket, MacroSeriesPoint
+from src.models.macro import MacroCountryCompareSummary, MacroEventRecord, MacroTradePartnerSummary, MacroLinkedPredictionMarket, MacroSeriesPoint
 from src.models.prediction_markets import PredictionMarketRecord, PredictionMarketScreenerResult
 from src.services.cache import CacheService
 from src.services.fred import FredObservation
@@ -1726,7 +1726,7 @@ def test_macro_service_supports_eu_region_and_us_comparison(monkeypatch):
     assert snapshot.cross_asset[0].linked_markets is not None
 
 
-def test_macro_service_snapshot_includes_trade_partner_context_for_us_and_eu(monkeypatch):
+def test_macro_service_snapshot_trade_partners_show_no_placeholder_values_without_sources(monkeypatch):
     monkeypatch.setattr("src.application.macro_service.now_utc", lambda: NOW)
 
     service = _build_macro_service()
@@ -1734,47 +1734,82 @@ def test_macro_service_snapshot_includes_trade_partner_context_for_us_and_eu(mon
     us_snapshot = service.get_snapshot(MacroSnapshotRequest(region="US", timeframe="3M", theme="all"))
     eu_snapshot = service.get_snapshot(MacroSnapshotRequest(region="EU", timeframe="3M", theme="all"))
 
-    assert us_snapshot.trade_partners is not None
-    assert us_snapshot.trade_partners.region == "US"
-    assert us_snapshot.trade_partners.summary.startswith("US trade partner context")
-    assert [row.partner_code for row in us_snapshot.trade_partners.partners[:3]] == ["EU", "CN", "MX"]
-    assert all(row.share_of_total_display for row in us_snapshot.trade_partners.partners)
-    assert all(row.source_provider in {"bea", "census", "gamma"} for row in us_snapshot.trade_partners.partners)
-    assert us_snapshot.trade_partners.research_focus is not None
-    assert us_snapshot.trade_partners.transformation_note is not None
-
-    assert eu_snapshot.trade_partners is not None
-    assert eu_snapshot.trade_partners.region == "EU"
-    assert [row.partner_code for row in eu_snapshot.trade_partners.partners[:3]] == ["US", "CN", "UK"]
-    assert any("Eurostat" in caveat for caveat in eu_snapshot.trade_partners.caveats)
+    # Antes había filas fijas (EU 420/610…) presentadas como datos; sin fuentes no hay valores.
+    for snapshot, region in ((us_snapshot, "US"), (eu_snapshot, "EU")):
+        assert snapshot.trade_partners is not None
+        assert snapshot.trade_partners.region == region
+        assert snapshot.trade_partners.partners == []
+        assert "no trade values are shown" in snapshot.trade_partners.caveats[0]
 
 
-def test_macro_service_snapshot_includes_country_compare_context(monkeypatch):
+def test_macro_service_snapshot_delegates_trade_partners_to_the_imts_service(monkeypatch):
+    monkeypatch.setattr("src.application.macro_service.now_utc", lambda: NOW)
+    calls: list[tuple[str, bool]] = []
+    summary = MacroTradePartnerSummary(
+        region="EU",
+        headline="European Union goods trade partners",
+        summary="IMF IMTS rows",
+        partners=[],
+        source_provider="imf",
+        origin="macro_trade_partners.eu",
+    )
+
+    class FakeTradeService:
+        def build_summary(self, region, *, force_refresh=False):
+            calls.append((region, force_refresh))
+            return summary
+
+    service = _build_macro_service()
+    service.trade_partner_service = FakeTradeService()
+
+    snapshot = service.get_snapshot(MacroSnapshotRequest(region="EU", timeframe="3M", theme="all", force_refresh=True))
+
+    assert calls == [("EU", True)]
+    assert snapshot.trade_partners is summary
+
+
+def test_macro_service_snapshot_country_compare_shows_no_placeholder_values_without_sources(monkeypatch):
     monkeypatch.setattr("src.application.macro_service.now_utc", lambda: NOW)
 
     service = _build_macro_service()
 
     snapshot = service.get_snapshot(MacroSnapshotRequest(region="EU", timeframe="1Y", theme="growth", comparison_region="US"))
 
+    # Antes había cifras fijas presentadas como datos; sin fuentes oficiales no hay valores.
     assert snapshot.country_compare is not None
     assert snapshot.country_compare.base_region == "EU"
     assert snapshot.country_compare.comparison_region == "US"
-    assert snapshot.country_compare.rows
-    assert {row.metric_id for row in snapshot.country_compare.rows} >= {
-        "real_gdp_growth",
-        "inflation",
-        "unemployment",
-        "policy_rate",
-        "trade_balance",
-    }
-    gdp_row = next(row for row in snapshot.country_compare.rows if row.metric_id == "real_gdp_growth")
-    assert gdp_row.base_value_display.endswith("%")
-    assert gdp_row.comparison_value_display.endswith("%")
-    assert gdp_row.gap_display is not None
-    assert gdp_row.interpretation is not None
-    assert gdp_row.source_provider in {"imf", "oecd", "fred", "ecb", "gamma"}
-    assert snapshot.country_compare.research_focus is not None
+    assert snapshot.country_compare.rows == []
+    assert any("no comparison values" in caveat for caveat in snapshot.country_compare.caveats)
     assert snapshot.country_compare.transformation_note is not None
+
+
+def test_macro_service_snapshot_delegates_country_compare_to_the_official_service(monkeypatch):
+    monkeypatch.setattr("src.application.macro_service.now_utc", lambda: NOW)
+    calls: list[dict] = []
+
+    class _FakeCountryCompareService:
+        def build_pair_summary(self, **kwargs):
+            calls.append(kwargs)
+            return MacroCountryCompareSummary(
+                base_region=kwargs["base_region"],
+                comparison_region=kwargs["comparison_region"],
+                headline="Euro area versus United States",
+                summary="fake",
+                rows=[],
+                source_provider="official",
+                origin="fake",
+            )
+
+    service = _build_macro_service()
+    service.country_compare_service = _FakeCountryCompareService()
+
+    snapshot = service.get_snapshot(
+        MacroSnapshotRequest(region="EU", timeframe="1Y", theme="growth", comparison_region="US", force_refresh=True)
+    )
+
+    assert calls == [{"base_region": "EU", "comparison_region": "US", "force_refresh": True}]
+    assert snapshot.country_compare.headline == "Euro area versus United States"
 
 
 def test_macro_api_routes_expose_snapshot_history_divergences_and_events(tmp_path, monkeypatch):

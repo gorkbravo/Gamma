@@ -3016,6 +3016,266 @@ export interface MacroCountryCompareRow {
   retrieved_at: string | null;
   origin: string;
   transformation_note: string | null;
+  /** Reference period of each side ("2026-11", "2026-Q3", "2025"); the two can differ. */
+  base_period?: string | null;
+  comparison_period?: string | null;
+}
+
+/* ── Country Compare V2 (POST /macro/country-compare) ── */
+
+export interface MacroCountryProfile {
+  country_id: string;
+  label: string;
+  group: string;
+  currency: string | null;
+  central_bank: string | null;
+  is_aggregate: boolean;
+  imf_code: string | null;
+  oecd_code: string | null;
+  bis_code: string | null;
+  eurostat_code: string | null;
+  euro_member: boolean;
+}
+
+export type MacroCountryIndicatorBlock = "latest" | "weo";
+
+export interface MacroCountryIndicator {
+  indicator_id: string;
+  label: string;
+  short_label: string;
+  block: MacroCountryIndicatorBlock;
+  category: string;
+  unit: "pct" | "pct_gdp" | string;
+  decimals: number;
+  frequency_label: string;
+  source_provider: string;
+  dataset: string;
+  description: string;
+  methodology: string;
+  vintage: string | null;
+  reference_period: string | null;
+  is_projection: boolean;
+  derived: boolean;
+}
+
+export type MacroCountryCellStatus =
+  | "ok"
+  | "estimate"
+  | "provisional"
+  | "projection"
+  | "lagging"
+  | "not_covered"
+  | "unavailable";
+
+export interface MacroCountryCompareCell {
+  country_id: string;
+  indicator_id: string;
+  value: number | null;
+  display: string;
+  period: string | null;
+  period_end: string | null;
+  frequency: string | null;
+  status: MacroCountryCellStatus | string;
+  status_note: string | null;
+  flags: string[];
+  in_stats: boolean;
+  percentile: number | null;
+  rank: number | null;
+  gap_to_base: number | null;
+  gap_display: string | null;
+  source_provider: string;
+  retrieved_at: string | null;
+  origin: string;
+  transformation_note: string | null;
+}
+
+export interface MacroCountryIndicatorStats {
+  indicator_id: string;
+  count: number;
+  median: number | null;
+  minimum: number | null;
+  maximum: number | null;
+  highest_country_id: string | null;
+  lowest_country_id: string | null;
+  base_value: number | null;
+  base_rank: number | null;
+  base_gap_to_median: number | null;
+  base_zscore: number | null;
+  latest_period: string | null;
+  excluded_country_ids: string[];
+  summary: string;
+}
+
+export interface MacroCountryProviderStatus {
+  provider: string;
+  label: string;
+  dataset: string;
+  freshness: "live" | "cached" | "stale" | "unavailable" | string;
+  retrieved_at: string | null;
+  vintage: string | null;
+  url: string | null;
+  warnings: string[];
+}
+
+/* ── Trade Partners V2 (GET /macro/trade-partners) ── */
+
+export interface MacroTradeReporter {
+  reporter_id: string;
+  label: string;
+  imts_code: string;
+  /** ISO 3166 alfa-2, "EU" o "WORLD". */
+  flag_code: string;
+  is_aggregate: boolean;
+  country_compare_id: string | null;
+}
+
+/** Un mes de comercio de bienes, en miles de millones de USD. */
+export interface MacroTradeMonth {
+  period: string;
+  exports: number | null;
+  imports: number | null;
+}
+
+export interface MacroTradeContextItem {
+  indicator_id: string;
+  label: string;
+  value: number | null;
+  display: string;
+  period: string | null;
+  status: string;
+  note: string | null;
+  source_provider: string;
+}
+
+export interface MacroTradeMirror {
+  partner_reported_exports: number | null;
+  partner_reported_imports: number | null;
+  imports_gap: number | null;
+  exports_gap: number | null;
+  note: string | null;
+}
+
+export interface MacroTradePartnerLink {
+  partner_code: string;
+  flag_code: string | null;
+  partner_name: string;
+  rank: number;
+  exports: number | null;
+  imports: number | null;
+  total: number | null;
+  balance: number | null;
+  share_of_total: number | null;
+  exports_yoy: number | null;
+  imports_yoy: number | null;
+  total_yoy: number | null;
+  share_of_gdp: number | null;
+  months_covered: number;
+  history: MacroTradeMonth[];
+  mirror: MacroTradeMirror | null;
+  context: MacroTradeContextItem[];
+  country_compare_id: string | null;
+  source_provider: string;
+  retrieved_at: string | null;
+  origin: string;
+  transformation_note: string | null;
+}
+
+export interface MacroTradeTotals {
+  exports: number | null;
+  imports: number | null;
+  total: number | null;
+  balance: number | null;
+  exports_yoy: number | null;
+  imports_yoy: number | null;
+  total_yoy: number | null;
+  gdp_usd_bn: number | null;
+  gdp_year: number | null;
+  gdp_status: string | null;
+  trade_to_gdp: number | null;
+  partner_count: number;
+  top5_share: number | null;
+  hhi: number | null;
+  rest_exports: number | null;
+  rest_imports: number | null;
+  history: MacroTradeMonth[];
+}
+
+export interface MacroTradeNetwork {
+  reporter: MacroTradeReporter;
+  reporters: MacroTradeReporter[];
+  window_start: string | null;
+  window_end: string | null;
+  window_label: string;
+  totals: MacroTradeTotals;
+  partners: MacroTradePartnerLink[];
+  providers: MacroCountryProviderStatus[];
+  warnings: string[];
+  caveats: string[];
+  methodology: string[];
+  source_provider: string;
+  retrieved_at: string | null;
+  origin: string;
+  transformation_note: string | null;
+}
+
+export interface MacroCountryCompareMatrix {
+  base_country_id: string;
+  country_ids: string[];
+  countries: MacroCountryProfile[];
+  available_countries: MacroCountryProfile[];
+  presets: Record<string, string[]>;
+  indicators: MacroCountryIndicator[];
+  cells: MacroCountryCompareCell[];
+  stats: MacroCountryIndicatorStats[];
+  providers: MacroCountryProviderStatus[];
+  weo_year: number | null;
+  weo_year_options: number[];
+  weo_vintage: string | null;
+  warnings: string[];
+  caveats: string[];
+  methodology: string[];
+  source_provider: string;
+  retrieved_at: string | null;
+  origin: string;
+  transformation_note: string | null;
+}
+
+export interface MacroCountryCompareRequest {
+  countries: string[];
+  base_country: string;
+  weo_year?: number | null;
+  force_refresh?: boolean;
+}
+
+export interface MacroCountryHistoryPoint {
+  period: string;
+  timestamp: string;
+  value: number;
+  is_projection: boolean;
+  status: string | null;
+}
+
+export interface MacroCountryHistorySeries {
+  country_id: string;
+  label: string;
+  frequency: string | null;
+  points: MacroCountryHistoryPoint[];
+  source_provider: string;
+  origin: string;
+  note: string | null;
+}
+
+export interface MacroCountryHistory {
+  indicator_id: string;
+  label: string;
+  unit: string;
+  series: MacroCountryHistorySeries[];
+  vintage: string | null;
+  warnings: string[];
+  source_provider: string;
+  retrieved_at: string | null;
+  origin: string;
+  transformation_note: string | null;
 }
 
 export interface MacroCountryCompareSummary {

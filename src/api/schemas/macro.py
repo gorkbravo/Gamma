@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+from dataclasses import asdict
 from datetime import datetime
 
 from pydantic import BaseModel, Field
 
+from src.application.macro_country_compare import CountryCompareRequest
 from src.application.macro_service import MacroSnapshotRequest
 from src.models.macro import (
     MacroCoherenceProfile,
+    MacroCountryCompareMatrix,
+    MacroCountryHistory,
     MacroCountryCompareRow,
     MacroCountryCompareSummary,
     MacroCurveNode,
@@ -27,6 +31,7 @@ from src.models.macro import (
     MacroSnapshotFocusItem,
     MacroSnapshotPayload,
     MacroThemeComparison,
+    MacroTradeNetwork,
     MacroTradePartnerRow,
     MacroTradePartnerSummary,
 )
@@ -494,6 +499,8 @@ class MacroCountryCompareRowModel(BaseModel):
     retrieved_at: datetime | None = None
     origin: str
     transformation_note: str | None = None
+    base_period: str | None = None
+    comparison_period: str | None = None
 
     @classmethod
     def from_domain(cls, row: MacroCountryCompareRow) -> "MacroCountryCompareRowModel":
@@ -662,3 +669,269 @@ class MacroEventsResponseModel(BaseModel):
         warnings: list[str] | None = None,
     ) -> "MacroEventsResponseModel":
         return cls(region=region, events=[MacroEventModel.from_domain(row) for row in rows], warnings=list(warnings or []))
+
+
+# ── Country Compare V2 ──────────────────────────────────────────────────────
+
+
+class MacroCountryCompareRequestModel(BaseModel):
+    countries: list[str] = Field(default_factory=list, max_length=24)
+    base_country: str = Field(default="US", max_length=12)
+    weo_year: int | None = Field(default=None, ge=1980, le=2100)
+    force_refresh: bool = False
+
+    def to_domain(self) -> CountryCompareRequest:
+        return CountryCompareRequest(
+            country_ids=tuple(str(item)[:12] for item in self.countries),
+            base_country_id=self.base_country.strip().upper(),
+            weo_year=self.weo_year,
+            force_refresh=self.force_refresh,
+        )
+
+
+class MacroCountryProfileModel(BaseModel):
+    country_id: str
+    label: str
+    group: str
+    currency: str | None = None
+    central_bank: str | None = None
+    is_aggregate: bool = False
+    imf_code: str | None = None
+    oecd_code: str | None = None
+    bis_code: str | None = None
+    eurostat_code: str | None = None
+    euro_member: bool = False
+
+
+class MacroCountryIndicatorModel(BaseModel):
+    indicator_id: str
+    label: str
+    short_label: str
+    block: str
+    category: str
+    unit: str
+    decimals: int
+    frequency_label: str
+    source_provider: str
+    dataset: str
+    description: str
+    methodology: str
+    vintage: str | None = None
+    reference_period: str | None = None
+    is_projection: bool = False
+    derived: bool = False
+
+
+class MacroCountryCompareCellModel(BaseModel):
+    country_id: str
+    indicator_id: str
+    value: float | None = None
+    display: str
+    period: str | None = None
+    period_end: datetime | None = None
+    frequency: str | None = None
+    status: str
+    status_note: str | None = None
+    flags: list[str] = Field(default_factory=list)
+    in_stats: bool = False
+    percentile: float | None = None
+    rank: int | None = None
+    gap_to_base: float | None = None
+    gap_display: str | None = None
+    source_provider: str
+    retrieved_at: datetime | None = None
+    origin: str
+    transformation_note: str | None = None
+
+
+class MacroCountryIndicatorStatsModel(BaseModel):
+    indicator_id: str
+    count: int
+    median: float | None = None
+    minimum: float | None = None
+    maximum: float | None = None
+    highest_country_id: str | None = None
+    lowest_country_id: str | None = None
+    base_value: float | None = None
+    base_rank: int | None = None
+    base_gap_to_median: float | None = None
+    base_zscore: float | None = None
+    latest_period: str | None = None
+    excluded_country_ids: list[str] = Field(default_factory=list)
+    summary: str
+
+
+class MacroCountryProviderStatusModel(BaseModel):
+    provider: str
+    label: str
+    dataset: str
+    freshness: str
+    retrieved_at: datetime | None = None
+    vintage: str | None = None
+    url: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+
+
+class MacroCountryCompareMatrixModel(BaseModel):
+    base_country_id: str
+    country_ids: list[str]
+    countries: list[MacroCountryProfileModel]
+    available_countries: list[MacroCountryProfileModel]
+    presets: dict[str, list[str]]
+    indicators: list[MacroCountryIndicatorModel]
+    cells: list[MacroCountryCompareCellModel]
+    stats: list[MacroCountryIndicatorStatsModel]
+    providers: list[MacroCountryProviderStatusModel]
+    weo_year: int | None = None
+    weo_year_options: list[int] = Field(default_factory=list)
+    weo_vintage: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+    caveats: list[str] = Field(default_factory=list)
+    methodology: list[str] = Field(default_factory=list)
+    source_provider: str
+    retrieved_at: datetime | None = None
+    origin: str
+    transformation_note: str | None = None
+
+    @classmethod
+    def from_domain(cls, matrix: MacroCountryCompareMatrix) -> "MacroCountryCompareMatrixModel":
+        return cls.model_validate(asdict(matrix))
+
+
+class MacroCountryHistoryPointModel(BaseModel):
+    period: str
+    timestamp: datetime
+    value: float
+    is_projection: bool = False
+    status: str | None = None
+
+
+class MacroCountryHistorySeriesModel(BaseModel):
+    country_id: str
+    label: str
+    frequency: str | None = None
+    points: list[MacroCountryHistoryPointModel] = Field(default_factory=list)
+    source_provider: str
+    origin: str
+    note: str | None = None
+
+
+class MacroCountryHistoryModel(BaseModel):
+    indicator_id: str
+    label: str
+    unit: str
+    series: list[MacroCountryHistorySeriesModel] = Field(default_factory=list)
+    vintage: str | None = None
+    warnings: list[str] = Field(default_factory=list)
+    source_provider: str
+    retrieved_at: datetime | None = None
+    origin: str
+    transformation_note: str | None = None
+
+    @classmethod
+    def from_domain(cls, history: MacroCountryHistory) -> "MacroCountryHistoryModel":
+        return cls.model_validate(asdict(history))
+
+
+# ── Macro › Trade Partners V2 ────────────────────────────────────────────────
+
+
+class MacroTradeReporterModel(BaseModel):
+    reporter_id: str
+    label: str
+    imts_code: str
+    flag_code: str
+    is_aggregate: bool = False
+    country_compare_id: str | None = None
+
+
+class MacroTradeMonthModel(BaseModel):
+    period: str
+    exports: float | None = None
+    imports: float | None = None
+
+
+class MacroTradeContextItemModel(BaseModel):
+    indicator_id: str
+    label: str
+    value: float | None = None
+    display: str
+    period: str | None = None
+    status: str = "ok"
+    note: str | None = None
+    source_provider: str = ""
+
+
+class MacroTradeMirrorModel(BaseModel):
+    partner_reported_exports: float | None = None
+    partner_reported_imports: float | None = None
+    imports_gap: float | None = None
+    exports_gap: float | None = None
+    note: str | None = None
+
+
+class MacroTradePartnerLinkModel(BaseModel):
+    partner_code: str
+    flag_code: str | None = None
+    partner_name: str
+    rank: int
+    exports: float | None = None
+    imports: float | None = None
+    total: float | None = None
+    balance: float | None = None
+    share_of_total: float | None = None
+    exports_yoy: float | None = None
+    imports_yoy: float | None = None
+    total_yoy: float | None = None
+    share_of_gdp: float | None = None
+    months_covered: int = 0
+    history: list[MacroTradeMonthModel] = Field(default_factory=list)
+    mirror: MacroTradeMirrorModel | None = None
+    context: list[MacroTradeContextItemModel] = Field(default_factory=list)
+    country_compare_id: str | None = None
+    source_provider: str = ""
+    retrieved_at: datetime | None = None
+    origin: str = ""
+    transformation_note: str | None = None
+
+
+class MacroTradeTotalsModel(BaseModel):
+    exports: float | None = None
+    imports: float | None = None
+    total: float | None = None
+    balance: float | None = None
+    exports_yoy: float | None = None
+    imports_yoy: float | None = None
+    total_yoy: float | None = None
+    gdp_usd_bn: float | None = None
+    gdp_year: int | None = None
+    gdp_status: str | None = None
+    trade_to_gdp: float | None = None
+    partner_count: int = 0
+    top5_share: float | None = None
+    hhi: float | None = None
+    rest_exports: float | None = None
+    rest_imports: float | None = None
+    history: list[MacroTradeMonthModel] = Field(default_factory=list)
+
+
+class MacroTradeNetworkModel(BaseModel):
+    reporter: MacroTradeReporterModel
+    reporters: list[MacroTradeReporterModel]
+    window_start: str | None = None
+    window_end: str | None = None
+    window_label: str
+    totals: MacroTradeTotalsModel
+    partners: list[MacroTradePartnerLinkModel] = Field(default_factory=list)
+    providers: list[MacroCountryProviderStatusModel] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
+    caveats: list[str] = Field(default_factory=list)
+    methodology: list[str] = Field(default_factory=list)
+    source_provider: str
+    retrieved_at: datetime | None = None
+    origin: str
+    transformation_note: str | None = None
+
+    @classmethod
+    def from_domain(cls, network: MacroTradeNetwork) -> "MacroTradeNetworkModel":
+        return cls.model_validate(asdict(network))

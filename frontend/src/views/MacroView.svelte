@@ -369,9 +369,9 @@
   {:else if $macroContext.mode === "events_regimes"}
     <MacroEventsRegimes {snapshot} {events} />
   {:else if $macroContext.mode === "trade_partners"}
-    <MacroTradePartners {snapshot} />
+    <MacroTradePartners region={$macroContext.region} />
   {:else if $macroContext.mode === "country_compare"}
-    <MacroCountryCompare {snapshot} />
+    <MacroCountryCompare region={$macroContext.region} />
   {/if}
 </section>
 
